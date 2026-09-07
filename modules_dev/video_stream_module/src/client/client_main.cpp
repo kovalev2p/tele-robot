@@ -50,7 +50,18 @@ int main(int argc, char** argv) {
     LOG_INFO("Client started. Press Ctrl+C to stop.");
 
     while (g_running) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        // Рендерим кадр в главном потоке
+        renderer.renderFrame();
+
+        // Обрабатываем события SDL
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT) {
+                g_running = false;
+            }
+        }
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(33));
     }
 
     LOG_INFO("Stopping components...");

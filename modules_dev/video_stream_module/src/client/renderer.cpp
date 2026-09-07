@@ -1,6 +1,5 @@
 #include "client/renderer.hpp"
 #include "common/logger.hpp"
-#include <stdexcept>
 
 Renderer::Renderer(ThreadSafeQueue<AVFrame*>& input_queue)
     : in_queue_(input_queue), running_(false) {}
@@ -11,6 +10,8 @@ Renderer::~Renderer() {
     if (texture_) SDL_DestroyTexture(texture_);
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
+    if (sws_ctx_) sws_freeContext(sws_ctx_);
+    if (rgb_frame_) av_frame_free(&rgb_frame_);
     SDL_Quit();
 }
 
@@ -29,20 +30,45 @@ bool Renderer::start(int width, int height, const std::string& title) {
         LOG_ERROR("SDL_CreateWindow failed: " + std::string(SDL_GetError()));
         return false;
     }
-    renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
+    SDL_ShowWindow(window_);
+    LOG_INFO("Window created");
+
+    renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
     if (!renderer_) {
         LOG_ERROR("SDL_CreateRenderer failed: " + std::string(SDL_GetError()));
         return false;
     }
-    // Создаём текстуру с форматом YUV420P
-    texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_IYUV,
+    SDL_RendererInfo info;
+    SDL_GetRendererInfo(renderer_, &info);
+    LOG_INFO("Renderer: " + std::string(info.name));
+
+    // Создаём RGB текстуру
+    texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGB24,
                                  SDL_TEXTUREACCESS_STREAMING, win_width_, win_height_);
     if (!texture_) {
         LOG_ERROR("SDL_CreateTexture failed: " + std::string(SDL_GetError()));
         return false;
     }
+
+    // Создаём контекст для конвертации YUV420P -> RGB24
+    sws_ctx_ = sws_getContext(win_width_, win_height_, AV_PIX_FMT_YUV420P,
+                              win_width_, win_height_, AV_PIX_FMT_RGB24,
+                              SWS_BILINEAR, nullptr, nullptr, nullptr);
+    if (!sws_ctx_) {
+        LOG_ERROR("Failed to create sws context");
+        return false;
+    }
+    rgb_frame_ = av_frame_alloc();
+    rgb_frame_->format = AV_PIX_FMT_RGB24;
+    rgb_frame_->width = win_width_;
+    rgb_frame_->height = win_height_;
+    if (av_frame_get_buffer(rgb_frame_, 32) < 0) {
+        LOG_ERROR("Failed to allocate RGB frame");
+        return false;
+    }
+
     running_ = true;
-    thread_ = std::thread(&Renderer::run, this);
+    // Не создаём поток, рендеринг будет вызываться из главного цикла
     LOG_INFO("Renderer started");
     return true;
 }
@@ -52,77 +78,81 @@ void Renderer::stop() {
 }
 
 void Renderer::join() {
-    if (thread_.joinable()) thread_.join();
+    // Поток не создаётся, ничего не делаем
+}
+
+void Renderer::renderFrame() {
+    if (!running_ || !renderer_) return;
+
+    AVFrame* frame = nullptr;
+    // Проверяем, есть ли кадр в очереди (неблокирующий pop с таймаутом 0)
+    if (!in_queue_.pop(frame, 0)) {
+        // Если кадра нет, рисуем красный фон
+        SDL_SetRenderDrawColor(renderer_, 255, 0, 0, 255);
+        SDL_RenderClear(renderer_);
+        SDL_RenderPresent(renderer_);
+        return;
+    }
+
+    // Обрабатываем кадр
+    if (frame->width != win_width_ || frame->height != win_height_) {
+        // Изменился размер, пересоздаём текстуру и контекст
+        win_width_ = frame->width;
+        win_height_ = frame->height;
+        if (texture_) SDL_DestroyTexture(texture_);
+        texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGB24,
+                                     SDL_TEXTUREACCESS_STREAMING, win_width_, win_height_);
+        if (!texture_) {
+            LOG_ERROR("Failed to recreate texture: " + std::string(SDL_GetError()));
+            av_frame_free(&frame);
+            return;
+        }
+        SDL_SetWindowSize(window_, win_width_, win_height_);
+        if (sws_ctx_) sws_freeContext(sws_ctx_);
+        sws_ctx_ = sws_getContext(win_width_, win_height_, AV_PIX_FMT_YUV420P,
+                                  win_width_, win_height_, AV_PIX_FMT_RGB24,
+                                  SWS_BILINEAR, nullptr, nullptr, nullptr);
+        if (!sws_ctx_) {
+            LOG_ERROR("Failed to recreate sws context");
+            av_frame_free(&frame);
+            return;
+        }
+        if (rgb_frame_) av_frame_free(&rgb_frame_);
+        rgb_frame_ = av_frame_alloc();
+        rgb_frame_->format = AV_PIX_FMT_RGB24;
+        rgb_frame_->width = win_width_;
+        rgb_frame_->height = win_height_;
+        if (av_frame_get_buffer(rgb_frame_, 32) < 0) {
+            LOG_ERROR("Failed to allocate RGB frame");
+            av_frame_free(&frame);
+            return;
+        }
+    }
+
+    if (frame->format == AV_PIX_FMT_YUV420P) {
+        sws_scale(sws_ctx_, frame->data, frame->linesize, 0, win_height_,
+                  rgb_frame_->data, rgb_frame_->linesize);
+    } else {
+        LOG_WARN("Unsupported pixel format: " + std::to_string(frame->format));
+        av_frame_free(&frame);
+        return;
+    }
+
+    // Обновляем текстуру
+    int ret = SDL_UpdateTexture(texture_, nullptr,
+                                rgb_frame_->data[0], rgb_frame_->linesize[0]);
+    if (ret < 0) {
+        LOG_WARN("SDL_UpdateTexture failed: " + std::string(SDL_GetError()));
+    }
+
+    // Рендерим
+    SDL_RenderClear(renderer_);
+    SDL_RenderCopy(renderer_, texture_, nullptr, nullptr);
+    SDL_RenderPresent(renderer_);
+
+    av_frame_free(&frame);
 }
 
 void Renderer::run() {
-    AVFrame* frame = nullptr;
-    while (running_) {
-        if (!in_queue_.pop(frame, 10)) {
-            // Обрабатываем события SDL
-            SDL_Event e;
-            while (SDL_PollEvent(&e)) {
-                if (e.type == SDL_QUIT) {
-                    running_ = false;
-                }
-            }
-            continue;
-        }
-
-        if (frame) {
-            LOG_DEBUG("Renderer: got frame " + std::to_string(frame->pts) + ", size=" + std::to_string(frame->width) + "x" + std::to_string(frame->height) + ", format=" + std::to_string(frame->format));
-        }
-
-        // Проверяем, изменился ли размер кадра
-        if (frame->width != win_width_ || frame->height != win_height_) {
-            LOG_DEBUG("Frame size changed: " + std::to_string(frame->width) + "x" + std::to_string(frame->height));
-            win_width_ = frame->width;
-            win_height_ = frame->height;
-            if (texture_) {
-                SDL_DestroyTexture(texture_);
-                texture_ = nullptr;
-            }
-            texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_IYUV,
-                                         SDL_TEXTUREACCESS_STREAMING, win_width_, win_height_);
-            if (!texture_) {
-                LOG_ERROR("Failed to recreate texture: " + std::string(SDL_GetError()));
-                av_frame_free(&frame);
-                continue;
-            }
-            SDL_SetWindowSize(window_, win_width_, win_height_);
-        }
-
-        // Обновляем текстуру, если формат YUV420P
-        if (frame->format == AV_PIX_FMT_YUV420P) {
-            int ret = SDL_UpdateYUVTexture(texture_, nullptr,
-                                           frame->data[0], frame->linesize[0],
-                                           frame->data[1], frame->linesize[1],
-                                           frame->data[2], frame->linesize[2]);
-            if (ret < 0) {
-                LOG_WARN("SDL_UpdateYUVTexture failed: " + std::string(SDL_GetError()));
-            }
-        } else {
-            LOG_WARN("Unsupported pixel format: " + std::to_string(frame->format) + ", skipping frame");
-            av_frame_free(&frame);
-            continue;
-        }
-
-
-        // Отрисовка
-        SDL_RenderClear(renderer_);
-        SDL_RenderCopy(renderer_, texture_, nullptr, nullptr);
-        SDL_RenderPresent(renderer_);
-        av_frame_free(&frame);
-
-        // Обрабатываем события SDL
-        SDL_Event e;
-        while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) {
-                running_ = false;
-            }
-        }
-        // Задержка для синхронизации ~30 fps
-        std::this_thread::sleep_for(std::chrono::milliseconds(33));
-    }
-    LOG_INFO("Renderer thread stopped");
+    // Оставляем пустым, т.к. рендеринг теперь в главном потоке
 }

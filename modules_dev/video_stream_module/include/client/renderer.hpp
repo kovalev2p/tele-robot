@@ -7,6 +7,7 @@
 
 extern "C" {
 #include <libavutil/frame.h>
+#include <libswscale/swscale.h>
 }
 
 class Renderer {
@@ -17,6 +18,9 @@ public:
     bool start(int width, int height, const std::string& title);
     void stop();
     void join();
+
+    // Новый метод для рендеринга из главного потока
+    void renderFrame();
 
 private:
     void run();
@@ -29,4 +33,8 @@ private:
     SDL_Texture* texture_ = nullptr;
     int win_width_ = 640, win_height_ = 480;
     std::string title_;
+
+    // Для конвертации в RGB
+    SwsContext* sws_ctx_ = nullptr;
+    AVFrame* rgb_frame_ = nullptr;
 };
