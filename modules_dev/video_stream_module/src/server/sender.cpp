@@ -1,0 +1,77 @@
+#include "server/sender.hpp"
+#include "common/logger.hpp"
+#include <unistd.h>
+#include <cstring>
+
+Sender::Sender(const std::string& dest_ip, int dest_port,
+               ThreadSafeQueue<AVPacket*>& input_queue)
+    : dest_ip_(dest_ip), dest_port_(dest_port), in_queue_(input_queue),
+      running_(false), sockfd_(-1) {}
+
+Sender::~Sender() {
+    stop();
+    join();
+    if (sockfd_ >= 0) close(sockfd_);
+}
+
+bool Sender::start() {
+    if (running_) return true;
+    sockfd_ = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sockfd_ < 0) {
+        LOG_ERROR("Failed to create socket");
+        return false;
+    }
+    dest_addr_.sin_family = AF_INET;
+    dest_addr_.sin_port = htons(dest_port_);
+    if (inet_pton(AF_INET, dest_ip_.c_str(), &dest_addr_.sin_addr) <= 0) {
+        LOG_ERROR("Invalid IP address");
+        close(sockfd_);
+        sockfd_ = -1;
+        return false;
+    }
+    running_ = true;
+    thread_ = std::thread(&Sender::run, this);
+    LOG_INFO("Sender started, target " + dest_ip_ + ":" + std::to_string(dest_port_));
+    return true;
+}
+
+void Sender::stop() {
+    running_ = false;
+}
+
+void Sender::join() {
+    if (thread_.joinable()) thread_.join();
+}
+
+void Sender::run() {
+    AVPacket* pkt = nullptr;
+    uint8_t buffer[65536]; // для сборки пакета с заголовком
+    while (running_) {
+        if (!in_queue_.pop(pkt, 10)) continue;
+        // Фрагментируем
+        uint32_t frame_id = frame_counter_++;
+        const uint8_t* data = pkt->data;
+        size_t data_size = pkt->size;
+        size_t offset = 0;
+        uint16_t frag_num = 0;
+        uint16_t total_frags = (data_size + MAX_PAYLOAD_SIZE - 1) / MAX_PAYLOAD_SIZE;
+        while (offset < data_size) {
+            size_t chunk_size = std::min(MAX_PAYLOAD_SIZE, data_size - offset);
+            FragmentHeader hdr{frame_id, frag_num, total_frags};
+            uint8_t* buf_ptr = buffer;
+            serializeHeader(hdr, buf_ptr);
+            buf_ptr += 8;
+            memcpy(buf_ptr, data + offset, chunk_size);
+            size_t total_len = 8 + chunk_size;
+            int sent = sendto(sockfd_, buffer, total_len, 0,
+                              (struct sockaddr*)&dest_addr_, sizeof(dest_addr_));
+            if (sent < 0) {
+                LOG_ERROR("sendto failed");
+            }
+            offset += chunk_size;
+            frag_num++;
+        }
+        av_packet_free(&pkt);
+    }
+    LOG_INFO("Sender thread stopped");
+}
