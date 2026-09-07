@@ -30,6 +30,9 @@ private:
     std::atomic<bool> running_;
     std::thread thread_;
     AVCodecContext* codec_ctx_ = nullptr;
-    AVFrame* sws_frame_ = nullptr;  // для конвертации в YUV420P
+
+    // Для динамической конвертации
     SwsContext* sws_ctx_ = nullptr;
+    AVFrame* converted_frame_ = nullptr;
+    int last_src_format_ = -1;   // запоминаем формат, для которого создан sws_ctx
 };

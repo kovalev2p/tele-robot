@@ -36,7 +36,7 @@ bool Renderer::start(int width, int height, const std::string& title) {
     }
     // Создаём текстуру с форматом YUV420P
     texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_IYUV,
-                                 SDL_TEXTUREACCESS_STREAMING, width, height);
+                                 SDL_TEXTUREACCESS_STREAMING, win_width_, win_height_);
     if (!texture_) {
         LOG_ERROR("SDL_CreateTexture failed: " + std::string(SDL_GetError()));
         return false;
@@ -68,19 +68,47 @@ void Renderer::run() {
             }
             continue;
         }
-        // Обновляем текстуру
+
+        if (frame) {
+            LOG_DEBUG("Renderer: got frame " + std::to_string(frame->pts) + ", size=" + std::to_string(frame->width) + "x" + std::to_string(frame->height) + ", format=" + std::to_string(frame->format));
+        }
+
+        // Проверяем, изменился ли размер кадра
+        if (frame->width != win_width_ || frame->height != win_height_) {
+            LOG_DEBUG("Frame size changed: " + std::to_string(frame->width) + "x" + std::to_string(frame->height));
+            win_width_ = frame->width;
+            win_height_ = frame->height;
+            if (texture_) {
+                SDL_DestroyTexture(texture_);
+                texture_ = nullptr;
+            }
+            texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_IYUV,
+                                         SDL_TEXTUREACCESS_STREAMING, win_width_, win_height_);
+            if (!texture_) {
+                LOG_ERROR("Failed to recreate texture: " + std::string(SDL_GetError()));
+                av_frame_free(&frame);
+                continue;
+            }
+            SDL_SetWindowSize(window_, win_width_, win_height_);
+        }
+
+        // Обновляем текстуру, если формат YUV420P
         if (frame->format == AV_PIX_FMT_YUV420P) {
-            SDL_UpdateYUVTexture(texture_, nullptr,
-                                 frame->data[0], frame->linesize[0],
-                                 frame->data[1], frame->linesize[1],
-                                 frame->data[2], frame->linesize[2]);
+            int ret = SDL_UpdateYUVTexture(texture_, nullptr,
+                                           frame->data[0], frame->linesize[0],
+                                           frame->data[1], frame->linesize[1],
+                                           frame->data[2], frame->linesize[2]);
+            if (ret < 0) {
+                LOG_WARN("SDL_UpdateYUVTexture failed: " + std::string(SDL_GetError()));
+            }
         } else {
-            // Можно конвертировать, но пока поддерживаем только YUV420P
-            LOG_WARN("Unsupported pixel format, skipping frame");
+            LOG_WARN("Unsupported pixel format: " + std::to_string(frame->format) + ", skipping frame");
             av_frame_free(&frame);
             continue;
         }
-        // Очищаем и рендерим
+
+
+        // Отрисовка
         SDL_RenderClear(renderer_);
         SDL_RenderCopy(renderer_, texture_, nullptr, nullptr);
         SDL_RenderPresent(renderer_);

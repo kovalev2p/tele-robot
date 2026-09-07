@@ -12,8 +12,8 @@ Encoder::~Encoder() {
     stop();
     join();
     if (codec_ctx_) avcodec_free_context(&codec_ctx_);
-    if (sws_frame_) av_frame_free(&sws_frame_);
     if (sws_ctx_) sws_freeContext(sws_ctx_);
+    if (converted_frame_) av_frame_free(&converted_frame_);
 }
 
 bool Encoder::start() {
@@ -36,12 +36,11 @@ bool Encoder::start() {
     codec_ctx_->pix_fmt = AV_PIX_FMT_YUV420P;
     codec_ctx_->bit_rate = bitrate_kbps_ * 1000;
     // Настройки для реального времени
-    codec_ctx_->flags |= AV_CODEC_FLAG_QSCALE; // необязательно
+    codec_ctx_->flags |= AV_CODEC_FLAG_QSCALE;
     AVDictionary* opts = nullptr;
     av_dict_set(&opts, "deadline", "realtime", 0);
     av_dict_set(&opts, "cpu-used", "5", 0);
     av_dict_set(&opts, "row-mt", "1", 0);
-    // threads выставим автоматически
     codec_ctx_->thread_count = 0; // авто
 
     if (avcodec_open2(codec_ctx_, codec, &opts) < 0) {
@@ -51,16 +50,7 @@ bool Encoder::start() {
     }
     av_dict_free(&opts);
 
-    // Подготавливаем кадр для конвертации (YUV420P)
-    sws_frame_ = av_frame_alloc();
-    sws_frame_->format = AV_PIX_FMT_YUV420P;
-    sws_frame_->width = width_;
-    sws_frame_->height = height_;
-    av_frame_get_buffer(sws_frame_, 32);
-
-    sws_ctx_ = sws_getContext(width_, height_, AV_PIX_FMT_YUV420P,  // входной формат (будем конвертировать)
-                              width_, height_, AV_PIX_FMT_YUV420P,  // выходной
-                              SWS_BILINEAR, nullptr, nullptr, nullptr);
+    // не создаём sws_ctx здесь – будем создавать при первом кадре
 
     running_ = true;
     thread_ = std::thread(&Encoder::run, this);
@@ -83,18 +73,57 @@ void Encoder::run() {
         if (!in_queue_.pop(input_frame, 10)) {
             continue;
         }
-        // Конвертируем в YUV420P (если нужно), здесь считаем что вход уже YUV420P,
-        // но на всякий случай делаем конвертацию (если формат не совпадает)
-        // Можно упростить при предположении, что входной формат совпадает.
-        // Для простоты скопируем данные в sws_frame_, но лучше использовать sws_scale для конвертации.
-        sws_scale(sws_ctx_, input_frame->data, input_frame->linesize, 0, height_,
-                  sws_frame_->data, sws_frame_->linesize);
-        sws_frame_->pts = input_frame->pts;
+
+        AVFrame* frame_to_encode = input_frame;
+
+        // Если формат не YUV420P, конвертируем
+        if (input_frame->format != AV_PIX_FMT_YUV420P) {
+            // Проверяем, нужно ли пересоздать sws_ctx (изменился формат)
+            if (!sws_ctx_ || last_src_format_ != input_frame->format) {
+                // Освобождаем старый, если был
+                if (sws_ctx_) {
+                    sws_freeContext(sws_ctx_);
+                    sws_ctx_ = nullptr;
+                }
+                if (converted_frame_) {
+                    av_frame_free(&converted_frame_);
+                    converted_frame_ = nullptr;
+                }
+
+                // Создаём новый sws_ctx
+                sws_ctx_ = sws_getContext(width_, height_, (AVPixelFormat)input_frame->format,
+                                          width_, height_, AV_PIX_FMT_YUV420P,
+                                          SWS_BILINEAR, nullptr, nullptr, nullptr);
+                if (!sws_ctx_) {
+                    LOG_ERROR("Failed to create sws context for format " + std::to_string(input_frame->format));
+                    av_frame_free(&input_frame);
+                    continue;
+                }
+                last_src_format_ = input_frame->format;
+
+                // Подготавливаем converted_frame_
+                converted_frame_ = av_frame_alloc();
+                converted_frame_->format = AV_PIX_FMT_YUV420P;
+                converted_frame_->width = width_;
+                converted_frame_->height = height_;
+                if (av_frame_get_buffer(converted_frame_, 32) < 0) {
+                    LOG_ERROR("Failed to allocate converted frame");
+                    av_frame_free(&input_frame);
+                    continue;
+                }
+            }
+
+            // Выполняем конвертацию
+            sws_scale(sws_ctx_, input_frame->data, input_frame->linesize, 0, height_,
+                      converted_frame_->data, converted_frame_->linesize);
+            converted_frame_->pts = input_frame->pts;
+            frame_to_encode = converted_frame_;
+        }
 
         // Отправляем на кодирование
-        int ret = avcodec_send_frame(codec_ctx_, sws_frame_);
+        int ret = avcodec_send_frame(codec_ctx_, frame_to_encode);
         if (ret < 0) {
-            LOG_ERROR("avcodec_send_frame error");
+            LOG_ERROR("avcodec_send_frame error: " + std::to_string(ret));
             av_frame_free(&input_frame);
             continue;
         }
@@ -113,6 +142,7 @@ void Encoder::run() {
         }
         av_frame_free(&input_frame);
     }
+
     // Отправляем пустой кадр для сброса кодера
     avcodec_send_frame(codec_ctx_, nullptr);
     while (avcodec_receive_packet(codec_ctx_, pkt) == 0) {
