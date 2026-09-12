@@ -66,11 +66,12 @@ void Sender::run() {
             int sent = sendto(sockfd_, buffer, total_len, 0,
                               (struct sockaddr*)&dest_addr_, sizeof(dest_addr_));
             if (sent < 0) {
-                LOG_ERROR("sendto failed");
+                LOG_ERROR("sendto failed (frame " + std::to_string(frame_id) + ")");
             }
             offset += chunk_size;
             frag_num++;
         }
+        LOG_DEBUG("Frame " + std::to_string(frame_id) + " sent");
         av_packet_free(&pkt);
     }
     LOG_INFO("Sender thread stopped");

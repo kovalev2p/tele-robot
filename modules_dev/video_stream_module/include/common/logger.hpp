@@ -5,8 +5,13 @@
 #include <chrono>
 #include <iomanip>
 #include <iostream>
+#include <ctime>
+#include <sstream>
 
 enum class LogLevel { ERROR, WARN, INFO, DEBUG };
+
+std::string to_timestamp_ms(std::chrono::system_clock::time_point tp);
+
 
 class Logger {
 public:
@@ -26,7 +31,6 @@ public:
         if (level > level_) return;
         std::lock_guard<std::mutex> lock(mtx_);
         auto now = std::chrono::system_clock::now();
-        auto time = std::chrono::system_clock::to_time_t(now);
         std::string levelStr;
         switch (level) {
             case LogLevel::ERROR: levelStr = "ERROR"; break;
@@ -34,8 +38,8 @@ public:
             case LogLevel::INFO:  levelStr = "INFO"; break;
             case LogLevel::DEBUG: levelStr = "DEBUG"; break;
         }
-        std::string line = std::ctime(&time);
-        line.pop_back(); // remove newline
+        
+        std::string line = to_timestamp_ms(now);
         line = "[" + line + "] [" + levelStr + "] " + msg;
         if (file_.is_open()) file_ << line << std::endl;
         std::cout << line << std::endl;

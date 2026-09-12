@@ -35,4 +35,5 @@ private:
     AVFormatContext* fmt_ctx_ = nullptr;
     AVCodecContext* codec_ctx_ = nullptr;
     int video_stream_index_ = -1;
+    uint32_t capture_frame_counter_ = 0;
 };

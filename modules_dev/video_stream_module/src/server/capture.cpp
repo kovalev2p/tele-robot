@@ -109,6 +109,8 @@ void Capture::run() {
                 AVFrame* out_frame = av_frame_alloc();
                 av_frame_ref(out_frame, frame);
                 out_queue_.push(out_frame);
+                capture_frame_counter_++;
+                LOG_DEBUG("Raw frame " + std::to_string(capture_frame_counter_) + " captured");
             }
         }
         av_packet_unref(pkt);
