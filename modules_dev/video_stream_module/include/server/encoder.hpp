@@ -35,4 +35,5 @@ private:
     SwsContext* sws_ctx_ = nullptr;
     AVFrame* converted_frame_ = nullptr;
     int last_src_format_ = -1;   // запоминаем формат, для которого создан sws_ctx
+    uint32_t encode_frame_counter_ = 0;
 };

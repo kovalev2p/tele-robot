@@ -75,6 +75,8 @@ void Encoder::run() {
         }
 
         AVFrame* frame_to_encode = input_frame;
+        encode_frame_counter_++;
+        LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " prepare");
 
         // Если формат не YUV420P, конвертируем
         if (input_frame->format != AV_PIX_FMT_YUV420P) {
@@ -118,6 +120,10 @@ void Encoder::run() {
                       converted_frame_->data, converted_frame_->linesize);
             converted_frame_->pts = input_frame->pts;
             frame_to_encode = converted_frame_;
+            LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " converted to YUV420P");
+        }
+        else {
+            LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " already in YUV420P");
         }
 
         // Отправляем на кодирование
@@ -127,6 +133,7 @@ void Encoder::run() {
             av_frame_free(&input_frame);
             continue;
         }
+        LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " sent for encoding");
         while (ret >= 0) {
             ret = avcodec_receive_packet(codec_ctx_, pkt);
             if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
@@ -141,6 +148,7 @@ void Encoder::run() {
             av_packet_unref(pkt);
         }
         av_frame_free(&input_frame);
+        LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " encoded");
     }
 
     // Отправляем пустой кадр для сброса кодера
