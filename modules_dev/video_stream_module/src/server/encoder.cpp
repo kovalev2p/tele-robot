@@ -39,6 +39,8 @@ bool Encoder::start() {
     codec_ctx_->flags |= AV_CODEC_FLAG_QSCALE;
     AVDictionary* opts = nullptr;
     av_dict_set(&opts, "deadline", "realtime", 0);
+    av_dict_set(&opts, "lag-in-frames", "0", 0); // Задержка (в кадрах). Чем больше задержка, тем лучше сжатие.
+    av_dict_set(&opts, "auto-alt-ref", "0", 0); // Отключает скрытый кадр. Рекомендуется только при lag-in=0.
     av_dict_set(&opts, "cpu-used", "5", 0);
     av_dict_set(&opts, "row-mt", "1", 0);
     codec_ctx_->thread_count = 0; // авто
