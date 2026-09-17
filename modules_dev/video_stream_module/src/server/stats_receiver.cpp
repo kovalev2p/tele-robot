@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <sys/time.h>
 
 StatsReceiver::StatsReceiver(int port) : port_(port), running_(false) {}
 
@@ -22,6 +23,13 @@ bool StatsReceiver::start() {
         LOG_ERROR("StatsReceiver: failed to create socket");
         return false;
     }
+    // Таймаут приёма: recvfrom раз в 100 мс возвращает EAGAIN,
+    // чтобы поток мог проверить running_ и завершиться при остановке.
+    struct timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 100000;
+    setsockopt(sockfd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
     struct sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port_);

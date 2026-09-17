@@ -2,6 +2,7 @@
 #include "common/logger.hpp"
 #include <unistd.h>
 #include <cstring>
+#include <sys/time.h>
 
 Receiver::Receiver(int port, ThreadSafeQueue<AVPacket*>& output_queue)
     : port_(port), out_queue_(output_queue), running_(false), sockfd_(-1) {}
@@ -19,6 +20,13 @@ bool Receiver::start() {
         LOG_ERROR("Failed to create socket");
         return false;
     }
+    // Таймаут приёма: recvfrom раз в 100 мс возвращает EAGAIN,
+    // чтобы поток мог проверить running_ и завершиться при остановке.
+    struct timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 100000;
+    setsockopt(sockfd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
     addr_.sin_family = AF_INET;
     addr_.sin_port = htons(port_);
     addr_.sin_addr.s_addr = INADDR_ANY;
