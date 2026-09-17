@@ -45,6 +45,10 @@ public:
         return queue_.empty();
     }
 
+    size_t max_size() const {
+        return max_size_;
+    }
+
 private:
     mutable std::mutex mtx_;
     std::condition_variable cv_;

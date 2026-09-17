@@ -22,6 +22,10 @@ public:
     void stop();
     void join();
 
+    // Атомарно читает и сбрасывает счётчики потерь/приёма.
+    // Предназначено для вызова из потока StatsSender.
+    void takeStats(uint32_t& lost, uint32_t& recv);
+
 private:
     void run();
 
@@ -43,4 +47,11 @@ private:
     std::mutex buffers_mtx_;
     // Таймаут сборки (мс)
     static constexpr int TIMEOUT_MS = 1000;
+
+    // Статистика потерь (атомарные счётчики)
+    std::atomic<uint32_t> lost_frames_{0};
+    std::atomic<uint32_t> received_frames_{0};
+    // Отслеживание разрывов frame_id (используется только в run())
+    uint32_t last_frame_id_ = 0;
+    bool have_last_frame_ = false;
 };

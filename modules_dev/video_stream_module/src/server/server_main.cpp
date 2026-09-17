@@ -2,6 +2,7 @@
 #include "server/capture.hpp"
 #include "server/encoder.hpp"
 #include "server/sender.hpp"
+#include "server/stats_receiver.hpp"
 #include <signal.h>
 #include <atomic>
 #include <iostream>
@@ -30,6 +31,7 @@ int main(int argc, char** argv) {
     int bitrate_kbps = 1000; // 1 Mbps
     std::string dest_ip = "127.0.0.1";
     int dest_port = 12345;
+    int stats_port = 12346;  // UDP-порт для приёма статистики от клиента
 
     // Очереди
     ThreadSafeQueue<AVFrame*> raw_queue(10);
@@ -39,6 +41,7 @@ int main(int argc, char** argv) {
     Capture capture(device, width, height, fps, raw_queue);
     Encoder encoder(width, height, bitrate_kbps, fps, raw_queue, encoded_queue);
     Sender sender(dest_ip, dest_port, encoded_queue);
+    StatsReceiver stats_receiver(stats_port);
 
     if (!capture.start()) {
         LOG_ERROR("Failed to start capture");
@@ -52,6 +55,10 @@ int main(int argc, char** argv) {
         LOG_ERROR("Failed to start sender");
         return 1;
     }
+    if (!stats_receiver.start()) {
+        LOG_ERROR("Failed to start stats receiver");
+        return 1;
+    }
 
     LOG_INFO("Server started. Press Ctrl+C to stop.");
 
@@ -63,9 +70,11 @@ int main(int argc, char** argv) {
     capture.stop();
     encoder.stop();
     sender.stop();
+    stats_receiver.stop();
     capture.join();
     encoder.join();
     sender.join();
+    stats_receiver.join();
 
     LOG_INFO("Server stopped.");
     return 0;

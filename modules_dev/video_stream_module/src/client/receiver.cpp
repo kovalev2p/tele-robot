@@ -42,6 +42,11 @@ void Receiver::join() {
     if (thread_.joinable()) thread_.join();
 }
 
+void Receiver::takeStats(uint32_t& lost, uint32_t& recv) {
+    lost = lost_frames_.exchange(0);
+    recv = received_frames_.exchange(0);
+}
+
 void Receiver::run() {
     uint8_t buffer[1500];
     struct sockaddr_in src_addr;
@@ -121,6 +126,22 @@ void Receiver::run() {
             }
             out_queue_.push(pkt);
             fb.complete = true;
+
+            // Обновляем статистику: считаем разрывы frame_id
+            if (have_last_frame_) {
+                if (frame_id > last_frame_id_ + 1) {
+                    uint32_t gap = frame_id - last_frame_id_ - 1;
+                    lost_frames_ += gap;
+                    LOG_DEBUG("Frame loss detected: " + std::to_string(gap) +
+                              " frames (between " + std::to_string(last_frame_id_) +
+                              " and " + std::to_string(frame_id) + ")");
+                }
+                // frame_id <= last_frame_id_ означает перезапуск сервера — не считаем потерей
+            }
+            last_frame_id_ = frame_id;
+            have_last_frame_ = true;
+            received_frames_++;
+
             LOG_DEBUG("Frame " + std::to_string(frame_id) + " reassembled");
         }
         // Удаляем завершённые или устаревшие буферы

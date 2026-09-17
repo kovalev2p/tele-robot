@@ -2,6 +2,7 @@
 #include "common/logger.hpp"
 #include <unistd.h>
 #include <cstring>
+#include <chrono>
 
 Sender::Sender(const std::string& dest_ip, int dest_port,
                ThreadSafeQueue<AVPacket*>& input_queue)
@@ -46,7 +47,20 @@ void Sender::join() {
 void Sender::run() {
     AVPacket* pkt = nullptr;
     uint8_t buffer[65536]; // для сборки пакета с заголовком
+    auto last_queue_warn = std::chrono::steady_clock::now();
+    const size_t queue_warn_threshold = in_queue_.max_size() * 3 / 4;
     while (running_) {
+        // Периодически проверяем заполнение очереди отправки (не чаще раза в 3 сек)
+        auto now = std::chrono::steady_clock::now();
+        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_queue_warn).count() > 3000) {
+            size_t qsize = in_queue_.size();
+            if (qsize > queue_warn_threshold) {
+                LOG_WARN("Send queue is filling up (size=" + std::to_string(qsize) +
+                         "/" + std::to_string(in_queue_.max_size()) + ")");
+            }
+            last_queue_warn = now;
+        }
+
         if (!in_queue_.pop(pkt, 10)) continue;
         // Фрагментируем
         uint32_t frame_id = frame_counter_++;

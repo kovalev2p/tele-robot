@@ -2,6 +2,7 @@
 #include "client/receiver.hpp"
 #include "client/decoder.hpp"
 #include "client/renderer.hpp"
+#include "client/stats_sender.hpp"
 #include <signal.h>
 #include <atomic>
 #include <iostream>
@@ -25,6 +26,8 @@ int main(int argc, char** argv) {
     int port = 12345;
     int width = 640;
     int height = 480;
+    std::string server_ip = "127.0.0.1"; // IP сервера для отправки статистики
+    int stats_port = 12346;              // UDP-порт статистики на сервере
 
     // Очереди
     ThreadSafeQueue<AVPacket*> received_queue(20);
@@ -33,6 +36,7 @@ int main(int argc, char** argv) {
     Receiver receiver(port, received_queue);
     Decoder decoder(received_queue, decoded_queue);
     Renderer renderer(decoded_queue);
+    StatsSender stats_sender(server_ip, stats_port, receiver);
 
     if (!receiver.start()) {
         LOG_ERROR("Failed to start receiver");
@@ -44,6 +48,10 @@ int main(int argc, char** argv) {
     }
     if (!renderer.start(width, height, "Video Client")) {
         LOG_ERROR("Failed to start renderer");
+        return 1;
+    }
+    if (!stats_sender.start()) {
+        LOG_ERROR("Failed to start stats sender");
         return 1;
     }
 
@@ -68,9 +76,11 @@ int main(int argc, char** argv) {
     receiver.stop();
     decoder.stop();
     renderer.stop();
+    stats_sender.stop();
     receiver.join();
     decoder.join();
     renderer.join();
+    stats_sender.join();
 
     LOG_INFO("Client stopped.");
     return 0;

@@ -46,6 +46,7 @@ add_executable(video_server
     src/server/capture.cpp
     src/server/encoder.cpp
     src/server/sender.cpp
+    src/server/stats_receiver.cpp
     src/server/server_main.cpp
 )
 
@@ -64,6 +65,7 @@ add_executable(video_client
     src/client/receiver.cpp
     src/client/decoder.cpp
     src/client/renderer.cpp
+    src/client/stats_sender.cpp
     src/client/client_main.cpp
 )
 
