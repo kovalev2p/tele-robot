@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
     signal(SIGINT, signalHandler);
     signal(SIGTERM, signalHandler);
 
-    Logger::instance().setLevel(LogLevel::DEBUG);
+    Logger::instance().setLevel(LOG_LEVEL);
     Logger::instance().setFile("client.log");
 
     int port = 12345;

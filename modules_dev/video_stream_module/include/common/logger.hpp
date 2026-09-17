@@ -10,6 +10,10 @@
 
 enum class LogLevel { ERROR, WARN, INFO, DEBUG };
 
+// Глобальный уровень логирования. Сообщения с уровнем ниже (более подробным),
+// чем указанный здесь, не выводятся.
+constexpr LogLevel LOG_LEVEL = LogLevel::INFO;
+
 std::string to_timestamp_ms(std::chrono::system_clock::time_point tp);
 
 
