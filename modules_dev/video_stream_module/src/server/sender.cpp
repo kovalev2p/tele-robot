@@ -56,15 +56,16 @@ void Sender::run() {
         size_t offset = 0;
         uint16_t frag_num = 0;
         uint16_t total_frags = (data_size + MAX_PAYLOAD_SIZE - 1) / MAX_PAYLOAD_SIZE;
+        uint8_t frag_flags = (pkt->flags & AV_PKT_FLAG_KEY) ? FRAG_FLAG_KEYFRAME : 0;
         LOG_DEBUG("Frame " + std::to_string(frame_id) + " starting to send");
         while (offset < data_size) {
             size_t chunk_size = std::min(MAX_PAYLOAD_SIZE, data_size - offset);
-            FragmentHeader hdr{frame_id, frag_num, total_frags};
+            FragmentHeader hdr{frame_id, frag_num, total_frags, frag_flags};
             uint8_t* buf_ptr = buffer;
             serializeHeader(hdr, buf_ptr);
-            buf_ptr += 8;
+            buf_ptr += HEADER_SIZE;
             memcpy(buf_ptr, data + offset, chunk_size);
-            size_t total_len = 8 + chunk_size;
+            size_t total_len = HEADER_SIZE + chunk_size;
             int sent = sendto(sockfd_, buffer, total_len, 0,
                               (struct sockaddr*)&dest_addr_, sizeof(dest_addr_));
             if (sent < 0) {

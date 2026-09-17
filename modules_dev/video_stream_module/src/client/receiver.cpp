@@ -54,7 +54,7 @@ void Receiver::run() {
             LOG_ERROR("recvfrom error: " + std::string(strerror(errno)));
             continue;
         }
-        if (len < 8) {
+        if (len < HEADER_SIZE) {
             LOG_WARN("Packet too small, ignoring");
             continue;
         }
@@ -63,7 +63,7 @@ void Receiver::run() {
         uint32_t frame_id = hdr.frame_id;
         uint16_t frag_num = hdr.frag_num;
         uint16_t total_frags = hdr.total_frags;
-        size_t payload_len = len - 8;
+        size_t payload_len = len - HEADER_SIZE;
 
         // Проверяем, не завершён ли уже кадр
         std::lock_guard<std::mutex> lock(buffers_mtx_);
@@ -85,7 +85,7 @@ void Receiver::run() {
         // Сохраняем данные
         if (fb.fragments[frag_num].empty()) {
             fb.fragments[frag_num].resize(payload_len);
-            memcpy(fb.fragments[frag_num].data(), buffer + 8, payload_len);
+            memcpy(fb.fragments[frag_num].data(), buffer + HEADER_SIZE, payload_len);
         } else {
             // дубликат, игнорируем
         }
@@ -115,6 +115,10 @@ void Receiver::run() {
             }
             // Устанавливаем временные метки (можно будет из заголовка)
             pkt->pts = frame_id; // условно
+            // Восстанавливаем флаг keyframe из заголовка
+            if (hdr.flags & FRAG_FLAG_KEYFRAME) {
+                pkt->flags |= AV_PKT_FLAG_KEY;
+            }
             out_queue_.push(pkt);
             fb.complete = true;
             LOG_DEBUG("Frame " + std::to_string(frame_id) + " reassembled");

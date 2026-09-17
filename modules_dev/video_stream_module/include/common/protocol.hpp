@@ -2,13 +2,19 @@
 #include <cstdint>
 #include <vector>
 
+// Флаги в FragmentHeader (наш собственный набор, не путать с AV_PKT_FLAG_*)
+constexpr uint8_t FRAG_FLAG_KEYFRAME = 0x01;
+
 // Заголовок фрагмента
 struct FragmentHeader {
     uint32_t frame_id;
     uint16_t frag_num;
     uint16_t total_frags;
-    // Можно добавить флаги
+    uint8_t flags;  // FRAG_FLAG_*
 };
+
+// Размер заголовка фрагмента в байтах (4 + 2 + 2 + 1)
+constexpr size_t HEADER_SIZE = 9;
 
 // Размер полезной нагрузки фрагмента (макс. 1400 байт для избежания IP-фрагментации)
 constexpr size_t MAX_PAYLOAD_SIZE = 1400;
@@ -27,6 +33,7 @@ inline void serializeHeader(const FragmentHeader& hdr, uint8_t* buffer) {
     buffer[5] = frag_num & 0xFF;
     buffer[6] = (total_frags >> 8) & 0xFF;
     buffer[7] = total_frags & 0xFF;
+    buffer[8] = hdr.flags;
 }
 
 inline void deserializeHeader(const uint8_t* buffer, FragmentHeader& hdr) {
@@ -36,4 +43,5 @@ inline void deserializeHeader(const uint8_t* buffer, FragmentHeader& hdr) {
                    static_cast<uint32_t>(buffer[3]);
     hdr.frag_num = (static_cast<uint16_t>(buffer[4]) << 8) | buffer[5];
     hdr.total_frags = (static_cast<uint16_t>(buffer[6]) << 8) | buffer[7];
+    hdr.flags = buffer[8];
 }

@@ -48,6 +48,12 @@ void Decoder::run() {
     AVPacket* pkt = nullptr;
     while (running_) {
         if (!in_queue_.pop(pkt, 10)) continue;
+
+        // TODO: для избавления от артефактов при потере кадра можно опускать кадры,
+        // ссылающиеся на потерянный. Для этого нужно отслеживать разрыв в frame_id
+        // (сейчас frame_id не используется при сборке, но доступен как pkt->pts)
+        // и ждать следующего keyframe, сбрасывая декодер через avcodec_flush_buffers().
+
         int ret = avcodec_send_packet(codec_ctx_, pkt);
         if (ret < 0) {
             LOG_ERROR("avcodec_send_packet error");
