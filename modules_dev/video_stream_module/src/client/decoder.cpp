@@ -56,7 +56,34 @@ void Decoder::run() {
 
         int ret = avcodec_send_packet(codec_ctx_, pkt);
         if (ret < 0) {
-            LOG_ERROR("avcodec_send_packet error");
+            // При потере кадров декодер закономерно возвращает AVERROR_INVALIDDATA.
+            // Логируем каждый тип ошибки не чаще раза в 2 секунды, чтобы не спамить.
+            static auto last_log_invalid_data = std::chrono::steady_clock::now();
+            static auto last_log_other   = std::chrono::steady_clock::now();
+            static int suppressed_invalid_data = 0;
+            static int suppressed_other   = 0;
+            auto now = std::chrono::steady_clock::now();
+
+            if (ret == AVERROR_INVALIDDATA) {
+                if (std::chrono::duration_cast<std::chrono::seconds>(now - last_log_invalid_data).count() >= 2) {
+                    LOG_WARN("avcodec_send_packet: AVERROR_INVALIDDATA (suppressed " +
+                            std::to_string(suppressed_invalid_data) + " since last log)");
+                    last_log_invalid_data = now;
+                    suppressed_invalid_data = 0;
+                } else {
+                    suppressed_invalid_data++;
+                }
+            } else {
+                if (std::chrono::duration_cast<std::chrono::seconds>(now - last_log_other).count() >= 2) {
+                    LOG_ERROR("avcodec_send_packet error: " + std::to_string(ret) +
+                            " (suppressed " + std::to_string(suppressed_other) + " since last log)");
+                    last_log_other = now;
+                    suppressed_other = 0;
+                } else {
+                    suppressed_other++;
+                }
+            }
+
             av_packet_free(&pkt);
             continue;
         }
