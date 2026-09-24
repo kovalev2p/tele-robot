@@ -20,3 +20,10 @@ sudo apt install wondershaper
 sudo tc qdisc add dev lo root tbf rate 800kbit burst 32kbit latency 400ms
 sudo tc qdisc del dev lo root
 ```
+
+Подстройка FPS камеры:  
+Программа должна подстроиться под камеру автоматически, но в качестве дефолтного варианта (который будет проверяться первым) рассматривается 720p@30fps MJPEG.  
+Для уменьшения задержки запуска и увеличения FPS можно изменить парамерты в `include/server/capture.hpp` в соответсиви с параметрами камеры:
+```sh
+v4l2-ctl -d /dev/video0 --list-formats-ext
+```
