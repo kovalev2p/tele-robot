@@ -69,7 +69,10 @@ int main(int argc, char** argv) {
             }
         }
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(33));
+        // Небольшая пауза для снижения нагрузки на CPU. 5 мс даёт 200 Гц опроса очереди —
+        // с запасом покрывает любую разумную частоту кадров с сервера 
+        // (при меньшей частоте сервера клиент будет отрисовывать прошлый кадр повторно)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 
     LOG_INFO("Stopping components...");

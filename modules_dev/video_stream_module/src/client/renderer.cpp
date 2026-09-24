@@ -87,10 +87,18 @@ void Renderer::renderFrame() {
     AVFrame* frame = nullptr;
     // Проверяем, есть ли кадр в очереди (неблокирующий pop с таймаутом 0)
     if (!in_queue_.pop(frame, 0)) {
-        // Если кадра нет, рисуем красный фон
-        SDL_SetRenderDrawColor(renderer_, 255, 0, 0, 255);
-        SDL_RenderClear(renderer_);
-        SDL_RenderPresent(renderer_);
+        // Кадра пока нет. Если хотя бы один уже был — перерисовываем последнюю
+        // текстуру, чтобы не мигать. Если нет — заливаем красным как индикатор
+        // отсутствия данных.
+        if (have_frame_) {
+            SDL_RenderClear(renderer_);
+            SDL_RenderCopy(renderer_, texture_, nullptr, nullptr);
+            SDL_RenderPresent(renderer_);
+        } else {
+            SDL_SetRenderDrawColor(renderer_, 255, 0, 0, 255);
+            SDL_RenderClear(renderer_);
+            SDL_RenderPresent(renderer_);
+        }
         return;
     }
 
@@ -149,6 +157,9 @@ void Renderer::renderFrame() {
     SDL_RenderClear(renderer_);
     SDL_RenderCopy(renderer_, texture_, nullptr, nullptr);
     SDL_RenderPresent(renderer_);
+
+    // С этого момента есть что перерисовывать при пустой очереди
+    have_frame_ = true;
 
     av_frame_free(&frame);
 }
