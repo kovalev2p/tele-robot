@@ -14,6 +14,12 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+// Параметры выбора формата камеры (MJPEG vs YUYV).
+// Длительность измерения fps при выборе формата, в секундах.
+constexpr float CAPTURE_FPS_MEASURE_SECONDS = 1.5;
+// Минимальный fps, ниже которого пробуем альтернативный формат.
+constexpr double CAPTURE_FPS_ACCEPTABLE_MIN = 20.0;
+
 class Capture {
 public:
     Capture(const std::string& device, int width, int height, int fps,
@@ -31,6 +37,15 @@ public:
 
 private:
     void run();
+
+    // Открывает устройство с указанным input_format, перебирая разрешения
+    // из внутреннего списка кандидатов. Возвращает контекст или nullptr.
+    AVFormatContext* openDeviceWithFallback(const std::string& input_fmt,
+                                            int& out_w, int& out_h, int& out_video_idx);
+
+    // Измеряет fps, читая пакеты из уже открытого контекста в течение seconds.
+    // Пакеты не декодируются и не отдаются в очередь — только счётчик.
+    double measureFps(AVFormatContext* ctx, int video_idx, float seconds);
 
     std::string device_;
     int width_, height_, fps_;

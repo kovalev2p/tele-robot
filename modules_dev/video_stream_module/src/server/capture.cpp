@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <vector>
 #include <utility>
+#include <chrono>
 
 Capture::Capture(const std::string& device, int width, int height, int fps,
                  ThreadSafeQueue<AVFrame*>& output_queue)
@@ -18,13 +19,12 @@ Capture::~Capture() {
     if (fmt_ctx_) avformat_close_input(&fmt_ctx_);
 }
 
-bool Capture::start() {
-    if (running_) return true;
-    // Открываем устройство
-    AVInputFormat* input_format = (AVInputFormat*) av_find_input_format("v4l2");
-    if (!input_format) {
+AVFormatContext* Capture::openDeviceWithFallback(const std::string& input_fmt,
+                                                  int& out_w, int& out_h, int& out_video_idx) {
+    AVInputFormat* v4l2 = (AVInputFormat*) av_find_input_format("v4l2");
+    if (!v4l2) {
         LOG_ERROR("v4l2 input format not found");
-        return false;
+        return nullptr;
     }
 
     // Кандидаты: сначала запрошенное разрешение, затем типичные fallback.
@@ -40,56 +40,142 @@ bool Capture::start() {
         candidates.push_back(f);
     }
 
-    bool opened = false;
     for (auto& c : candidates) {
         int w = c.first, h = c.second;
         AVDictionary* opts = nullptr;
         av_dict_set(&opts, "framerate", std::to_string(fps_).c_str(), 0);
         av_dict_set(&opts, "video_size", (std::to_string(w) + "x" + std::to_string(h)).c_str(), 0);
+        if (!input_fmt.empty()) {
+            av_dict_set(&opts, "input_format", input_fmt.c_str(), 0);
+        }
 
         AVFormatContext* ctx = avformat_alloc_context();
-        if (avformat_open_input(&ctx, device_.c_str(), input_format, &opts) >= 0) {
-            fmt_ctx_ = ctx;
-            width_ = w;
-            height_ = h;
-            opened = true;
+        if (avformat_open_input(&ctx, device_.c_str(), v4l2, &opts) >= 0) {
             av_dict_free(&opts);
-            LOG_INFO("Capture opened at " + std::to_string(w) + "x" + std::to_string(h));
-            break;
+
+            if (avformat_find_stream_info(ctx, nullptr) < 0) {
+                avformat_close_input(&ctx);
+                continue;
+            }
+
+            int idx = -1;
+            for (unsigned int i = 0; i < ctx->nb_streams; ++i) {
+                if (ctx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx == -1) {
+                avformat_close_input(&ctx);
+                continue;
+            }
+
+            out_w = ctx->streams[idx]->codecpar->width;
+            out_h = ctx->streams[idx]->codecpar->height;
+            out_video_idx = idx;
+            LOG_INFO("Capture opened [" + (input_fmt.empty() ? "default" : input_fmt) +
+                     "] at " + std::to_string(out_w) + "x" + std::to_string(out_h));
+            return ctx;
         }
         av_dict_free(&opts);
         if (ctx) avformat_close_input(&ctx);
     }
+    return nullptr;
+}
 
-    if (!opened) {
+double Capture::measureFps(AVFormatContext* ctx, int video_idx, float seconds) {
+    if (!ctx || video_idx < 0) return 0.0;
+    auto start = std::chrono::steady_clock::now();
+    int frames = 0;
+    AVPacket* pkt = av_packet_alloc();
+    while (true) {
+        auto now = std::chrono::steady_clock::now();
+        auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
+        if (elapsed_ms >= static_cast<long long>(seconds) * 1000) break;
+
+        int ret = av_read_frame(ctx, pkt);
+        if (ret < 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+        if (pkt->stream_index == video_idx) frames++;
+        av_packet_unref(pkt);
+    }
+    av_packet_free(&pkt);
+
+    auto end = std::chrono::steady_clock::now();
+    auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+    if (elapsed_ms <= 0) return 0.0;
+    return 1000.0 * frames / elapsed_ms;
+}
+
+bool Capture::start() {
+    if (running_) return true;
+
+    // Шаг 1: пробуем MJPEG.
+    int mjpg_w = 0, mjpg_h = 0, mjpg_idx = -1;
+    AVFormatContext* mjpg_ctx = openDeviceWithFallback("mjpeg", mjpg_w, mjpg_h, mjpg_idx);
+    double mjpg_fps = 0.0;
+    if (mjpg_ctx) {
+        mjpg_fps = measureFps(mjpg_ctx, mjpg_idx, CAPTURE_FPS_MEASURE_SECONDS);
+        LOG_INFO("MJPEG measured fps: " + std::to_string(mjpg_fps));
+    } else {
+        LOG_WARN("Failed to open device with MJPEG");
+    }
+
+    // Шаг 2: если MJPEG не открылся или fps низкий — пробуем YUYV.
+    int yuyv_w = 0, yuyv_h = 0, yuyv_idx = -1;
+    AVFormatContext* yuyv_ctx = nullptr;
+    double yuyv_fps = 0.0;
+    if (!mjpg_ctx || mjpg_fps < CAPTURE_FPS_ACCEPTABLE_MIN) {
+        yuyv_ctx = openDeviceWithFallback("yuyv422", yuyv_w, yuyv_h, yuyv_idx);
+        if (yuyv_ctx) {
+            yuyv_fps = measureFps(yuyv_ctx, yuyv_idx, CAPTURE_FPS_MEASURE_SECONDS);
+            LOG_INFO("YUYV measured fps: " + std::to_string(yuyv_fps));
+        } else {
+            LOG_WARN("Failed to open device with YUYV");
+        }
+    }
+
+    // Шаг 3: выбираем лучший вариант.
+    AVFormatContext* chosen_ctx = nullptr;
+    int chosen_w = 0, chosen_h = 0, chosen_idx = -1;
+    std::string chosen_fmt;
+
+    if (mjpg_ctx && yuyv_ctx) {
+        if (yuyv_fps > mjpg_fps) {
+            chosen_ctx = yuyv_ctx;
+            chosen_w = yuyv_w; chosen_h = yuyv_h; chosen_idx = yuyv_idx;
+            chosen_fmt = "yuyv422";
+            avformat_close_input(&mjpg_ctx);
+        } else {
+            chosen_ctx = mjpg_ctx;
+            chosen_w = mjpg_w; chosen_h = mjpg_h; chosen_idx = mjpg_idx;
+            chosen_fmt = "mjpeg";
+            avformat_close_input(&yuyv_ctx);
+        }
+    } else if (mjpg_ctx) {
+        chosen_ctx = mjpg_ctx;
+        chosen_w = mjpg_w; chosen_h = mjpg_h; chosen_idx = mjpg_idx;
+        chosen_fmt = "mjpeg";
+    } else if (yuyv_ctx) {
+        chosen_ctx = yuyv_ctx;
+        chosen_w = yuyv_w; chosen_h = yuyv_h; chosen_idx = yuyv_idx;
+        chosen_fmt = "yuyv422";
+    } else {
         LOG_ERROR("Failed to open device " + device_ + " at any tried resolution");
         return false;
     }
 
-    if (avformat_find_stream_info(fmt_ctx_, nullptr) < 0) {
-        LOG_ERROR("Failed to find stream info");
-        return false;
-    }
-    // Находим видеопоток
-    for (unsigned int i = 0; i < fmt_ctx_->nb_streams; ++i) {
-        if (fmt_ctx_->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
-            video_stream_index_ = i;
-            break;
-        }
-    }
-    if (video_stream_index_ == -1) {
-        LOG_ERROR("No video stream found");
-        return false;
-    }
+    fmt_ctx_ = chosen_ctx;
+    width_ = chosen_w;
+    height_ = chosen_h;
+    video_stream_index_ = chosen_idx;
+    LOG_INFO("Capture using format " + chosen_fmt + " at " +
+             std::to_string(width_) + "x" + std::to_string(height_));
 
-    // Получаем кодек
+    // Шаг 4: открываем декодер для выбранного потока.
     AVCodecParameters* codecpar = fmt_ctx_->streams[video_stream_index_]->codecpar;
-
-    // Уточняем фактическое разрешение из потока — на случай, если камера подстроилась.
-    width_ = codecpar->width;
-    height_ = codecpar->height;
-    LOG_INFO("Capture actual resolution: " + std::to_string(width_) + "x" + std::to_string(height_));
-
     const AVCodec* codec = avcodec_find_decoder(codecpar->codec_id);
     if (!codec) {
         LOG_ERROR("Decoder not found");
