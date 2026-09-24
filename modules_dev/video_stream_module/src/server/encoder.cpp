@@ -6,7 +6,11 @@ Encoder::Encoder(int width, int height, int bitrate_kbps, int fps,
                  ThreadSafeQueue<AVFrame*>& input_queue,
                  ThreadSafeQueue<AVPacket*>& output_queue)
     : width_(width), height_(height), bitrate_kbps_(bitrate_kbps), fps_(fps),
-      in_queue_(input_queue), out_queue_(output_queue), running_(false) {}
+      in_queue_(input_queue), out_queue_(output_queue), running_(false) 
+{
+    current_bitrate_kbps_ = bitrate_kbps;
+    target_bitrate_kbps_ = bitrate_kbps;
+}
 
 Encoder::~Encoder() {
     stop();
@@ -68,12 +72,31 @@ void Encoder::join() {
     if (thread_.joinable()) thread_.join();
 }
 
+void Encoder::set_bitrate_kbps(int kbps) {
+    // Ограничиваем значение диапазоном текущего пресета
+    const Preset& p = kPresets[current_preset_idx_];
+    if (kbps < p.bitrate_kbps_min) kbps = p.bitrate_kbps_min;
+    if (kbps > p.bitrate_kbps_max) kbps = p.bitrate_kbps_max;
+    // Просто публикуем целевое значение; применит поток энкодера в run()
+    target_bitrate_kbps_ = kbps;
+}
+
 void Encoder::run() {
     AVPacket* pkt = av_packet_alloc();
     AVFrame* input_frame = nullptr;
     while (running_) {
         if (!in_queue_.pop(input_frame, 10)) {
             continue;
+        }
+
+        // Применяем отложенное изменение битрейта (см. set_bitrate_kbps).
+        // Делаем это здесь, из потока энкодера, чтобы не трогать codec_ctx_ из чужого потока.
+        int target = target_bitrate_kbps_.load();
+        if (target != current_bitrate_kbps_.load()) {
+            int64_t br = static_cast<int64_t>(target) * 1000;
+            codec_ctx_->bit_rate = br;
+            av_opt_set_int(codec_ctx_, "b", br, 0); // set bitrate
+            current_bitrate_kbps_ = target;
         }
 
         AVFrame* frame_to_encode = input_frame;

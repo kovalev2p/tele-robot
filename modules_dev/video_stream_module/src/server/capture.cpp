@@ -1,6 +1,8 @@
 #include "server/capture.hpp"
 #include "common/logger.hpp"
 #include <stdexcept>
+#include <vector>
+#include <utility>
 
 Capture::Capture(const std::string& device, int width, int height, int fps,
                  ThreadSafeQueue<AVFrame*>& output_queue)
@@ -24,16 +26,45 @@ bool Capture::start() {
         LOG_ERROR("v4l2 input format not found");
         return false;
     }
-    AVDictionary* opts = nullptr;
-    av_dict_set(&opts, "framerate", std::to_string(fps_).c_str(), 0);
-    av_dict_set(&opts, "video_size", (std::to_string(width_) + "x" + std::to_string(height_)).c_str(), 0);
 
-    fmt_ctx_ = avformat_alloc_context();
-    if (avformat_open_input(&fmt_ctx_, device_.c_str(), input_format, &opts) < 0) {
-        LOG_ERROR("Failed to open device " + device_);
+    // Кандидаты: сначала запрошенное разрешение, затем типичные fallback.
+    // Камеры часто не поддерживают произвольные разрешения, поэтому
+    // перебираем варианты, пока один не откроется.
+    std::vector<std::pair<int,int>> candidates;
+    candidates.emplace_back(width_, height_);
+    const std::pair<int,int> fallbacks[] = {
+        {1280, 720}, {640, 480}, {640, 360}, {320, 240}, {320, 180}
+    };
+    for (auto& f : fallbacks) {
+        if (f.first == width_ && f.second == height_) continue;
+        candidates.push_back(f);
+    }
+
+    bool opened = false;
+    for (auto& c : candidates) {
+        int w = c.first, h = c.second;
+        AVDictionary* opts = nullptr;
+        av_dict_set(&opts, "framerate", std::to_string(fps_).c_str(), 0);
+        av_dict_set(&opts, "video_size", (std::to_string(w) + "x" + std::to_string(h)).c_str(), 0);
+
+        AVFormatContext* ctx = avformat_alloc_context();
+        if (avformat_open_input(&ctx, device_.c_str(), input_format, &opts) >= 0) {
+            fmt_ctx_ = ctx;
+            width_ = w;
+            height_ = h;
+            opened = true;
+            av_dict_free(&opts);
+            LOG_INFO("Capture opened at " + std::to_string(w) + "x" + std::to_string(h));
+            break;
+        }
+        av_dict_free(&opts);
+        if (ctx) avformat_close_input(&ctx);
+    }
+
+    if (!opened) {
+        LOG_ERROR("Failed to open device " + device_ + " at any tried resolution");
         return false;
     }
-    av_dict_free(&opts);
 
     if (avformat_find_stream_info(fmt_ctx_, nullptr) < 0) {
         LOG_ERROR("Failed to find stream info");
@@ -53,6 +84,12 @@ bool Capture::start() {
 
     // Получаем кодек
     AVCodecParameters* codecpar = fmt_ctx_->streams[video_stream_index_]->codecpar;
+
+    // Уточняем фактическое разрешение из потока — на случай, если камера подстроилась.
+    width_ = codecpar->width;
+    height_ = codecpar->height;
+    LOG_INFO("Capture actual resolution: " + std::to_string(width_) + "x" + std::to_string(height_));
+
     const AVCodec* codec = avcodec_find_decoder(codecpar->codec_id);
     if (!codec) {
         LOG_ERROR("Decoder not found");

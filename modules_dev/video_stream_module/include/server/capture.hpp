@@ -24,6 +24,11 @@ public:
     void stop();
     void join();
 
+    // Фактическое разрешение, с которым удалось открыть камеру.
+    // Может отличаться от запрошенного в конструкторе (см. start()).
+    int width() const { return width_; }
+    int height() const { return height_; }
+
 private:
     void run();
 

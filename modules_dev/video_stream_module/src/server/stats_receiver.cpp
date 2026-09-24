@@ -54,6 +54,11 @@ void StatsReceiver::join() {
     if (thread_.joinable()) thread_.join();
 }
 
+void StatsReceiver::takeStats(uint32_t& lost, uint32_t& recv) {
+    lost = lost_frames_.exchange(0);
+    recv = received_frames_.exchange(0);
+}
+
 void StatsReceiver::run() {
     char buffer[256];
     struct sockaddr_in src_addr;
@@ -70,6 +75,9 @@ void StatsReceiver::run() {
         unsigned int recv_n = 0, lost_n = 0;
         if (sscanf(buffer, "RECV=%u LOST=%u", &recv_n, &lost_n) == 2) {
             LOG_INFO("Client stats: recv=" + std::to_string(recv_n) + " lost=" + std::to_string(lost_n));
+            // Накапливаем для адаптационного цикла
+            received_frames_ += recv_n;
+            lost_frames_ += lost_n;
         } else {
             LOG_WARN("StatsReceiver: malformed message: " + std::string(buffer));
         }
