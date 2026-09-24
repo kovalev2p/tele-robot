@@ -12,7 +12,7 @@ enum class LogLevel { ERROR, WARN, INFO, DEBUG };
 
 // Глобальный уровень логирования. Сообщения с уровнем ниже (более подробным),
 // чем указанный здесь, не выводятся.
-constexpr LogLevel LOG_LEVEL = LogLevel::INFO;
+constexpr LogLevel LOG_LEVEL = LogLevel::DEBUG;
 
 std::string to_timestamp_ms(std::chrono::system_clock::time_point tp);
 
@@ -52,7 +52,7 @@ public:
     ~Logger() { if (file_.is_open()) file_.close(); }
 
 private:
-    Logger() : level_(LogLevel::INFO) {}
+    Logger() : level_(LOG_LEVEL) {}
     LogLevel level_;
     std::mutex mtx_;
     std::ofstream file_;

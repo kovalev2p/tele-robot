@@ -56,6 +56,11 @@ bool Encoder::start() {
     }
     av_dict_free(&opts);
 
+    // Диагностика: сколько потоков реально выделил кодер.
+    // При thread_count=0 это значение выставляет сам libavcodec/libvpx.
+    LOG_INFO("Encoder thread_count=" + std::to_string(codec_ctx_->thread_count) +
+             " (requested 0=auto)");
+
     // не создаём sws_ctx здесь – будем создавать при первом кадре
 
     running_ = true;
@@ -84,6 +89,12 @@ void Encoder::set_bitrate_kbps(int kbps) {
 void Encoder::run() {
     AVPacket* pkt = av_packet_alloc();
     AVFrame* input_frame = nullptr;
+
+    // Диагностика: накопленное время кодирования и счётчик кадров для среднего.
+    // Локальные переменные — run() вызывается из одного потока, статики не нужны.
+    auto encode_time_acc = std::chrono::steady_clock::duration::zero();
+    int encode_time_count = 0;
+
     while (running_) {
         if (!in_queue_.pop(input_frame, 10)) {
             continue;
@@ -101,7 +112,7 @@ void Encoder::run() {
 
         AVFrame* frame_to_encode = input_frame;
         encode_frame_counter_++;
-        LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " prepare");
+        // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " prepare");
 
         // Если формат не YUV420P, конвертируем
         if (input_frame->format != AV_PIX_FMT_YUV420P) {
@@ -145,11 +156,14 @@ void Encoder::run() {
                       converted_frame_->data, converted_frame_->linesize);
             converted_frame_->pts = input_frame->pts;
             frame_to_encode = converted_frame_;
-            LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " converted to YUV420P");
+            // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " converted to YUV420P");
         }
         else {
-            LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " already in YUV420P");
+            // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " already in YUV420P");
         }
+
+        // Диагностика: засекаем время на send_frame + receive_packet.
+        auto t_start = std::chrono::steady_clock::now();
 
         // Отправляем на кодирование
         int ret = avcodec_send_frame(codec_ctx_, frame_to_encode);
@@ -158,7 +172,7 @@ void Encoder::run() {
             av_frame_free(&input_frame);
             continue;
         }
-        LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " sent for encoding");
+        // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " sent for encoding");
         while (ret >= 0) {
             ret = avcodec_receive_packet(codec_ctx_, pkt);
             if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
@@ -173,7 +187,20 @@ void Encoder::run() {
             av_packet_unref(pkt);
         }
         av_frame_free(&input_frame);
-        LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " encoded");
+        // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " encoded");
+
+        // Диагностика: усредняем время кодирования и логируем каждые 30 кадров.
+        auto t_end = std::chrono::steady_clock::now();
+        encode_time_acc += (t_end - t_start);
+        encode_time_count++;
+        if (encode_time_count >= 30) {
+            auto avg_ms = std::chrono::duration_cast<std::chrono::milliseconds>(encode_time_acc).count()
+                          / encode_time_count;
+            LOG_DEBUG("Encoder avg time per frame: " + std::to_string(avg_ms) + " ms " +
+                     "(bitrate=" + std::to_string(current_bitrate_kbps_.load()) + " kbps)");
+            encode_time_acc = std::chrono::steady_clock::duration::zero();
+            encode_time_count = 0;
+        }
     }
 
     // Отправляем пустой кадр для сброса кодера

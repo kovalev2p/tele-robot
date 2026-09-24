@@ -120,6 +120,11 @@ void Capture::join() {
 void Capture::run() {
     AVPacket* pkt = av_packet_alloc();
     AVFrame* frame = av_frame_alloc();
+
+    // Диагностика: считаем фактический fps камеры.
+    auto fps_window_start = std::chrono::steady_clock::now();
+    uint32_t fps_window_frames = 0;
+
     while (running_) {
         int ret = av_read_frame(fmt_ctx_, pkt);
         if (ret < 0) {
@@ -147,7 +152,21 @@ void Capture::run() {
                 av_frame_ref(out_frame, frame);
                 out_queue_.push(out_frame);
                 capture_frame_counter_++;
-                LOG_DEBUG("Raw frame " + std::to_string(capture_frame_counter_) + " captured");
+                // LOG_DEBUG("Raw frame " + std::to_string(capture_frame_counter_) + " captured");
+                
+                // диагностика fps
+                fps_window_frames++;
+                auto now_fps = std::chrono::steady_clock::now();
+                auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      now_fps - fps_window_start).count();
+                if (elapsed_ms >= 2000) {
+                    double fps = 1000.0 * fps_window_frames / elapsed_ms;
+                    LOG_DEBUG("Capture fps: " + std::to_string(fps) +
+                             " (" + std::to_string(fps_window_frames) +
+                             " frames in " + std::to_string(elapsed_ms) + " ms)");
+                    fps_window_start = now_fps;
+                    fps_window_frames = 0;
+                }
             }
         }
         av_packet_unref(pkt);

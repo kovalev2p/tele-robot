@@ -64,14 +64,14 @@ void Sender::run() {
         if (!in_queue_.pop(pkt, 10)) continue;
         // Фрагментируем
         uint32_t frame_id = frame_counter_++;
-        LOG_DEBUG("Frame " + std::to_string(frame_id) + " prepate to send");
+        // LOG_DEBUG("Frame " + std::to_string(frame_id) + " prepate to send");
         const uint8_t* data = pkt->data;
         size_t data_size = pkt->size;
         size_t offset = 0;
         uint16_t frag_num = 0;
         uint16_t total_frags = (data_size + MAX_PAYLOAD_SIZE - 1) / MAX_PAYLOAD_SIZE;
         uint8_t frag_flags = (pkt->flags & AV_PKT_FLAG_KEY) ? FRAG_FLAG_KEYFRAME : 0;
-        LOG_DEBUG("Frame " + std::to_string(frame_id) + " starting to send");
+        // LOG_DEBUG("Frame " + std::to_string(frame_id) + " starting to send");
         while (offset < data_size) {
             size_t chunk_size = std::min(MAX_PAYLOAD_SIZE, data_size - offset);
             FragmentHeader hdr{frame_id, frag_num, total_frags, frag_flags};
@@ -88,7 +88,7 @@ void Sender::run() {
             offset += chunk_size;
             frag_num++;
         }
-        LOG_DEBUG("Frame " + std::to_string(frame_id) + " sent");
+        // LOG_DEBUG("Frame " + std::to_string(frame_id) + " sent");
         av_packet_free(&pkt);
     }
     LOG_INFO("Sender thread stopped");
