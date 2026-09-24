@@ -116,69 +116,68 @@ bool Capture::start() {
     const std::string primary_fmt   = CAPTURE_DEFAULT_MJPEG ? "mjpeg"   : "yuyv422";
     const std::string alternate_fmt = CAPTURE_DEFAULT_MJPEG ? "yuyv422" : "mjpeg";
 
-    // Шаг 1: пробуем формат по умолчанию.
+    // NB: V4L2-устройство эксклюзивно — нельзя держать открытыми два
+    // контекста на одном /dev/video* одновременно. Поэтому измеряем fps
+    // и сразу закрываем контекст, а для реального стрима откроем формат
+    // заново на шаге 4.
+
+    // Шаг 1: пробуем формат по умолчанию (открыть → измерить → закрыть).
     int prim_w = 0, prim_h = 0, prim_idx = -1;
-    AVFormatContext* prim_ctx = openDeviceWithFallback(primary_fmt, prim_w, prim_h, prim_idx);
     double prim_fps = 0.0;
-    if (prim_ctx) {
-        prim_fps = measureFps(prim_ctx, prim_idx, CAPTURE_FPS_MEASURE_SECONDS);
-        LOG_INFO(primary_fmt + " measured fps: " + std::to_string(prim_fps));
-    } else {
-        LOG_WARN("Failed to open device with " + primary_fmt);
+    {
+        AVFormatContext* ctx = openDeviceWithFallback(primary_fmt, prim_w, prim_h, prim_idx);
+        if (ctx) {
+            prim_fps = measureFps(ctx, prim_idx, CAPTURE_FPS_MEASURE_SECONDS);
+            LOG_INFO(primary_fmt + " measured fps: " + std::to_string(prim_fps));
+            avformat_close_input(&ctx);
+        } else {
+            LOG_WARN("Failed to open device with " + primary_fmt);
+        }
     }
 
-    // Шаг 2: если формат по умолчанию не открылся или fps низкий — пробуем альтернативный.
+    // Шаг 2: если fps формата по умолчанию низкий — пробуем альтернативный.
     int alt_w = 0, alt_h = 0, alt_idx = -1;
-    AVFormatContext* alt_ctx = nullptr;
     double alt_fps = 0.0;
-    if (!prim_ctx || prim_fps < CAPTURE_FPS_ACCEPTABLE_MIN) {
-        alt_ctx = openDeviceWithFallback(alternate_fmt, alt_w, alt_h, alt_idx);
-        if (alt_ctx) {
-            alt_fps = measureFps(alt_ctx, alt_idx, CAPTURE_FPS_MEASURE_SECONDS);
+    if (prim_fps < CAPTURE_FPS_ACCEPTABLE_MIN) {
+        AVFormatContext* ctx = openDeviceWithFallback(alternate_fmt, alt_w, alt_h, alt_idx);
+        if (ctx) {
+            alt_fps = measureFps(ctx, alt_idx, CAPTURE_FPS_MEASURE_SECONDS);
             LOG_INFO(alternate_fmt + " measured fps: " + std::to_string(alt_fps));
+            avformat_close_input(&ctx);
         } else {
             LOG_WARN("Failed to open device with " + alternate_fmt);
         }
     }
 
-    // Шаг 3: выбираем лучший вариант.
-    AVFormatContext* chosen_ctx = nullptr;
-    int chosen_w = 0, chosen_h = 0, chosen_idx = -1;
+    // Шаг 3: выбираем формат по измеренному fps.
     std::string chosen_fmt;
-
-    if (prim_ctx && alt_ctx) {
-        if (alt_fps > prim_fps) {
-            chosen_ctx = alt_ctx;
-            chosen_w = alt_w; chosen_h = alt_h; chosen_idx = alt_idx;
-            chosen_fmt = alternate_fmt;
-            avformat_close_input(&prim_ctx);
-        } else {
-            chosen_ctx = prim_ctx;
-            chosen_w = prim_w; chosen_h = prim_h; chosen_idx = prim_idx;
-            chosen_fmt = primary_fmt;
-            avformat_close_input(&alt_ctx);
-        }
-    } else if (prim_ctx) {
-        chosen_ctx = prim_ctx;
-        chosen_w = prim_w; chosen_h = prim_h; chosen_idx = prim_idx;
-        chosen_fmt = primary_fmt;
-    } else if (alt_ctx) {
-        chosen_ctx = alt_ctx;
-        chosen_w = alt_w; chosen_h = alt_h; chosen_idx = alt_idx;
-        chosen_fmt = alternate_fmt;
-    } else {
+    if (prim_fps <= 0.0 && alt_fps <= 0.0) {
         LOG_ERROR("Failed to open device " + device_ + " at any tried resolution");
         return false;
+    } else if (prim_fps <= 0.0) {
+        chosen_fmt = alternate_fmt;
+    } else if (alt_fps <= 0.0) {
+        chosen_fmt = primary_fmt;
+    } else {
+        chosen_fmt = (alt_fps > prim_fps) ? alternate_fmt : primary_fmt;
     }
 
-    fmt_ctx_ = chosen_ctx;
-    width_ = chosen_w;
-    height_ = chosen_h;
-    video_stream_index_ = chosen_idx;
+    LOG_INFO("Selected format: " + chosen_fmt);
+
+    // Шаг 4: открываем выбранный формат для стрима.
+    int final_w = 0, final_h = 0, final_idx = -1;
+    fmt_ctx_ = openDeviceWithFallback(chosen_fmt, final_w, final_h, final_idx);
+    if (!fmt_ctx_) {
+        LOG_ERROR("Failed to reopen device with " + chosen_fmt);
+        return false;
+    }
+    width_ = final_w;
+    height_ = final_h;
+    video_stream_index_ = final_idx;
     LOG_INFO("Capture using format " + chosen_fmt + " at " +
              std::to_string(width_) + "x" + std::to_string(height_));
 
-    // Шаг 4: открываем декодер для выбранного потока.
+    // Шаг 5: открываем декодер для выбранного потока.
     AVCodecParameters* codecpar = fmt_ctx_->streams[video_stream_index_]->codecpar;
     const AVCodec* codec = avcodec_find_decoder(codecpar->codec_id);
     if (!codec) {
