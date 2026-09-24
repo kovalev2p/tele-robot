@@ -112,28 +112,32 @@ double Capture::measureFps(AVFormatContext* ctx, int video_idx, float seconds) {
 bool Capture::start() {
     if (running_) return true;
 
-    // Шаг 1: пробуем MJPEG.
-    int mjpg_w = 0, mjpg_h = 0, mjpg_idx = -1;
-    AVFormatContext* mjpg_ctx = openDeviceWithFallback("mjpeg", mjpg_w, mjpg_h, mjpg_idx);
-    double mjpg_fps = 0.0;
-    if (mjpg_ctx) {
-        mjpg_fps = measureFps(mjpg_ctx, mjpg_idx, CAPTURE_FPS_MEASURE_SECONDS);
-        LOG_INFO("MJPEG measured fps: " + std::to_string(mjpg_fps));
+    // Формат по умолчанию и альтернативный — определяются константой CAPTURE_DEFAULT_MJPEG.
+    const std::string primary_fmt   = CAPTURE_DEFAULT_MJPEG ? "mjpeg"   : "yuyv422";
+    const std::string alternate_fmt = CAPTURE_DEFAULT_MJPEG ? "yuyv422" : "mjpeg";
+
+    // Шаг 1: пробуем формат по умолчанию.
+    int prim_w = 0, prim_h = 0, prim_idx = -1;
+    AVFormatContext* prim_ctx = openDeviceWithFallback(primary_fmt, prim_w, prim_h, prim_idx);
+    double prim_fps = 0.0;
+    if (prim_ctx) {
+        prim_fps = measureFps(prim_ctx, prim_idx, CAPTURE_FPS_MEASURE_SECONDS);
+        LOG_INFO(primary_fmt + " measured fps: " + std::to_string(prim_fps));
     } else {
-        LOG_WARN("Failed to open device with MJPEG");
+        LOG_WARN("Failed to open device with " + primary_fmt);
     }
 
-    // Шаг 2: если MJPEG не открылся или fps низкий — пробуем YUYV.
-    int yuyv_w = 0, yuyv_h = 0, yuyv_idx = -1;
-    AVFormatContext* yuyv_ctx = nullptr;
-    double yuyv_fps = 0.0;
-    if (!mjpg_ctx || mjpg_fps < CAPTURE_FPS_ACCEPTABLE_MIN) {
-        yuyv_ctx = openDeviceWithFallback("yuyv422", yuyv_w, yuyv_h, yuyv_idx);
-        if (yuyv_ctx) {
-            yuyv_fps = measureFps(yuyv_ctx, yuyv_idx, CAPTURE_FPS_MEASURE_SECONDS);
-            LOG_INFO("YUYV measured fps: " + std::to_string(yuyv_fps));
+    // Шаг 2: если формат по умолчанию не открылся или fps низкий — пробуем альтернативный.
+    int alt_w = 0, alt_h = 0, alt_idx = -1;
+    AVFormatContext* alt_ctx = nullptr;
+    double alt_fps = 0.0;
+    if (!prim_ctx || prim_fps < CAPTURE_FPS_ACCEPTABLE_MIN) {
+        alt_ctx = openDeviceWithFallback(alternate_fmt, alt_w, alt_h, alt_idx);
+        if (alt_ctx) {
+            alt_fps = measureFps(alt_ctx, alt_idx, CAPTURE_FPS_MEASURE_SECONDS);
+            LOG_INFO(alternate_fmt + " measured fps: " + std::to_string(alt_fps));
         } else {
-            LOG_WARN("Failed to open device with YUYV");
+            LOG_WARN("Failed to open device with " + alternate_fmt);
         }
     }
 
@@ -142,26 +146,26 @@ bool Capture::start() {
     int chosen_w = 0, chosen_h = 0, chosen_idx = -1;
     std::string chosen_fmt;
 
-    if (mjpg_ctx && yuyv_ctx) {
-        if (yuyv_fps > mjpg_fps) {
-            chosen_ctx = yuyv_ctx;
-            chosen_w = yuyv_w; chosen_h = yuyv_h; chosen_idx = yuyv_idx;
-            chosen_fmt = "yuyv422";
-            avformat_close_input(&mjpg_ctx);
+    if (prim_ctx && alt_ctx) {
+        if (alt_fps > prim_fps) {
+            chosen_ctx = alt_ctx;
+            chosen_w = alt_w; chosen_h = alt_h; chosen_idx = alt_idx;
+            chosen_fmt = alternate_fmt;
+            avformat_close_input(&prim_ctx);
         } else {
-            chosen_ctx = mjpg_ctx;
-            chosen_w = mjpg_w; chosen_h = mjpg_h; chosen_idx = mjpg_idx;
-            chosen_fmt = "mjpeg";
-            avformat_close_input(&yuyv_ctx);
+            chosen_ctx = prim_ctx;
+            chosen_w = prim_w; chosen_h = prim_h; chosen_idx = prim_idx;
+            chosen_fmt = primary_fmt;
+            avformat_close_input(&alt_ctx);
         }
-    } else if (mjpg_ctx) {
-        chosen_ctx = mjpg_ctx;
-        chosen_w = mjpg_w; chosen_h = mjpg_h; chosen_idx = mjpg_idx;
-        chosen_fmt = "mjpeg";
-    } else if (yuyv_ctx) {
-        chosen_ctx = yuyv_ctx;
-        chosen_w = yuyv_w; chosen_h = yuyv_h; chosen_idx = yuyv_idx;
-        chosen_fmt = "yuyv422";
+    } else if (prim_ctx) {
+        chosen_ctx = prim_ctx;
+        chosen_w = prim_w; chosen_h = prim_h; chosen_idx = prim_idx;
+        chosen_fmt = primary_fmt;
+    } else if (alt_ctx) {
+        chosen_ctx = alt_ctx;
+        chosen_w = alt_w; chosen_h = alt_h; chosen_idx = alt_idx;
+        chosen_fmt = alternate_fmt;
     } else {
         LOG_ERROR("Failed to open device " + device_ + " at any tried resolution");
         return false;

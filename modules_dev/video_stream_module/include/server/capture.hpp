@@ -19,6 +19,10 @@ extern "C" {
 constexpr float CAPTURE_FPS_MEASURE_SECONDS = 1.5;
 // Минимальный fps, ниже которого пробуем альтернативный формат.
 constexpr double CAPTURE_FPS_ACCEPTABLE_MIN = 20.0;
+// Формат по умолчанию: true = MJPEG, false = YUYV.
+// Если fps этого формата < CAPTURE_FPS_ACCEPTABLE_MIN, пробуем альтернативный
+// и оставляем тот, у которого fps выше.
+constexpr bool CAPTURE_DEFAULT_MJPEG = true;
 
 class Capture {
 public:
