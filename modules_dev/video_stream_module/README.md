@@ -18,6 +18,8 @@ make -j$(nproc)
 ```bash
 sudo apt install wondershaper
 sudo tc qdisc add dev lo root tbf rate 800kbit burst 32kbit latency 400ms
+# or with bigger burst for 720p
+sudo tc qdisc add dev lo root tbf rate 1500kbit burst 200kbit latency 100ms
 sudo tc qdisc del dev lo root
 ```
 
