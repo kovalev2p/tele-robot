@@ -38,7 +38,21 @@ bool Encoder::openCodec() {
     codec_ctx_->time_base = av_make_q(1, fps_);
     codec_ctx_->framerate = av_make_q(fps_, 1);
     codec_ctx_->pix_fmt = AV_PIX_FMT_YUV420P;
-    codec_ctx_->bit_rate = current_bitrate_kbps_.load() * 1000;
+    // Ограничение пикового размера кадров через VBV.
+    // bit_rate задаёт среднее, но без ограничения сверху VP9 может выдать
+    // keyframe в разы больше среднего — такой кадр не пролезет через узкий
+    // канал с небольшим burst и потеряется целиком.
+    //   rc_max_rate   = 2 × bit_rate   (потолок мгновенного битрейта)
+    //   rc_buffer_size = bit_rate * k (VBV-буфер)
+    //   P.S.: если видео не идёт дяже при хорошей сети (lo), можно повысить rc_buffer_size или отключить его
+    {
+        int64_t br = static_cast<int64_t>(current_bitrate_kbps_.load()) * 1000;
+        codec_ctx_->bit_rate = br;
+        codec_ctx_->rc_max_rate = br * 2;
+        // codec_ctx_->rc_buffer_size = static_cast<int>(br * 1.5f);
+        const int KEYFRAMES_PER_SECOND = 1;
+        codec_ctx_->gop_size = fps_ * KEYFRAMES_PER_SECOND;
+    }
     // Настройки для реального времени
     codec_ctx_->flags |= AV_CODEC_FLAG_QSCALE;
     AVDictionary* opts = nullptr;
@@ -175,6 +189,12 @@ void Encoder::run() {
         if (target != current_bitrate_kbps_.load()) {
             int64_t br = static_cast<int64_t>(target) * 1000;
             codec_ctx_->bit_rate = br;
+            // Пересчитываем VBV-параметры под новый битрейт, чтобы ограничение
+            // пикового размера кадра оставалось согласованным.
+            codec_ctx_->rc_max_rate = br * 2;
+            // codec_ctx_->rc_buffer_size = static_cast<int>(br / 2);
+            const int KEYFRAMES_PER_SECOND = 1; // дубликат
+            codec_ctx_->gop_size = fps_ * KEYFRAMES_PER_SECOND;
             av_opt_set_int(codec_ctx_, "b", br, 0); // set bitrate
             current_bitrate_kbps_ = target;
             target_bitrate_kbps_ = target;
