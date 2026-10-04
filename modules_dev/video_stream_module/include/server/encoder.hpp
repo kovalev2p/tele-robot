@@ -16,7 +16,6 @@ extern "C" {
 // Верхняя граница одного пресета стыкуется с нижней границей предыдущего,
 // чтобы при переключении разрешения битрейт не менялся скачком.
 // Диапазоны рассчитаны из BPP ∈ [0.02, 0.08] при fps=30.
-// Пока используется только пресет 0; переключение — следующая итерация.
 struct Preset {
     int width;
     int height;
@@ -45,10 +44,20 @@ public:
     // текущего пресета. Применяется потоком энкодера между кадрами (см. run()).
     void set_bitrate_kbps(int kbps);
     int current_bitrate_kbps() const { return current_bitrate_kbps_.load(); }
-    int current_preset_index() const { return current_preset_idx_; }
+    int current_preset_index() const { return current_preset_idx_.load(); }
+
+    // Установка целевого пресета. Применяется потоком энкодера между кадрами:
+    // кодек пересоздаётся с новым разрешением, следующий кадр форсируется
+    // как keyframe, битрейт сбрасывается в границу нового пресета.
+    // Значение idx ограничивается допустимым диапазоном.
+    void set_preset(int idx);
 
 private:
     void run();
+
+    // Вспомогательная: (пере)создать codec_ctx_ с текущими width_/height_/fps_/битрейтом.
+    // Используется и в start(), и при смене пресета в run().
+    bool openCodec();
 
     int width_, height_, bitrate_kbps_, fps_;
     ThreadSafeQueue<AVFrame*>& in_queue_;
@@ -66,5 +75,8 @@ private:
     // Текущий битрейт и целевой битрейт (для адаптации).
     std::atomic<int> current_bitrate_kbps_{0};
     std::atomic<int> target_bitrate_kbps_{0};
-    int current_preset_idx_ = 0;
+
+    // Текущий и целевой пресет. target_preset_idx_ < 0 означает «нет запроса на смену».
+    std::atomic<int> current_preset_idx_{0};
+    std::atomic<int> target_preset_idx_{-1};
 };

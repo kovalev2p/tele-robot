@@ -104,7 +104,11 @@ void Renderer::renderFrame() {
 
     // Обрабатываем кадр
     if (frame->width != win_width_ || frame->height != win_height_) {
-        // Изменился размер, пересоздаём текстуру и контекст
+        // Изменился размер кадра.
+        // Если это первый кадр — подгоняем окно под видео, чтобы сразу получить
+        // правильные пропорции. Дальше размер окна не меняем: SDL_RenderCopy с nullptr
+        // для dst-прямоугольника растянет текстуру на текущий размер окна.
+        bool first_frame = !have_frame_;
         win_width_ = frame->width;
         win_height_ = frame->height;
         if (texture_) SDL_DestroyTexture(texture_);
@@ -115,7 +119,9 @@ void Renderer::renderFrame() {
             av_frame_free(&frame);
             return;
         }
-        SDL_SetWindowSize(window_, win_width_, win_height_);
+        if (first_frame) {
+            SDL_SetWindowSize(window_, win_width_, win_height_);
+        }
         if (sws_ctx_) sws_freeContext(sws_ctx_);
         sws_ctx_ = sws_getContext(win_width_, win_height_, AV_PIX_FMT_YUV420P,
                                   win_width_, win_height_, AV_PIX_FMT_RGB24,
@@ -153,7 +159,8 @@ void Renderer::renderFrame() {
         LOG_WARN("SDL_UpdateTexture failed: " + std::string(SDL_GetError()));
     }
 
-    // Рендерим
+    // Рендерим: nullptr для dst-прямоугольника означает «на весь рендерер»
+    // (то есть на текущий размер окна), с автоматическим масштабированием.
     SDL_RenderClear(renderer_);
     SDL_RenderCopy(renderer_, texture_, nullptr, nullptr);
     SDL_RenderPresent(renderer_);

@@ -73,28 +73,46 @@ int main(int argc, char** argv) {
 
     LOG_INFO("Server started. Press Ctrl+C to stop.");
 
-    // ---- Адаптация битрейта (пока только в пределах пресета 0) ----
-    // Логика: раз в 2 секунды читаем накопленную статистику потерь от клиента.
+    // ---- Адаптация битрейта и пресета ----
+    // Логика битрейта (раз в 2 сек):
     //   loss > 2%    → снижаем битрейт в 1.5 раза (не чаще раза в 2 сек)
     //   0.5..2%      → мёртвая зона, ничего не делаем
     //   loss < 0.5%  → если потерь нет уже 5 сек, повышаем на 10%
-    const Preset& preset = kPresets[encoder.current_preset_index()];
+    // Логика пресета:
+    //   Упёрлись в нижнюю границу битрейта, потери > 2% держатся N итераций
+    //     → переключаем пресет ниже, битрейт сбрасываем в верхнюю границу нового пресета
+    //   Упёрлись в верхнюю границу битрейта, потерь нет M итераций
+    //     → переключаем пресет выше, битрейт сбрасываем в нижнюю границу нового пресета
+    // Между сменами пресета — cooldown, чтобы не дёргать разрешение каждые 2 секунды.
+
+    Preset preset = kPresets[encoder.current_preset_index()];
     int current_kbps = bitrate_kbps;
     auto last_adapt     = std::chrono::steady_clock::now();
     auto last_change    = std::chrono::steady_clock::now();
     auto last_loss_seen = std::chrono::steady_clock::now();
 
-    LOG_INFO("Bitrate adaptation enabled: range " +
-             std::to_string(preset.bitrate_kbps_min) + ".." +
+    int at_floor_count = 0;   // итераций подряд: битрейт на нижней границе + потери
+    int at_ceiling_count = 0; // итераций подряд: битрейт на верхней границе + нет потерь
+    int iters_since_preset_change = 1000; // большое значение — cooldown неактивен на старте
+
+    constexpr int PRESET_DOWN_ITERS     = 5;  // ~10 сек вниз
+    constexpr int PRESET_UP_ITERS       = 8;  // ~16 сек вверх
+    constexpr int PRESET_COOLDOWN_ITERS = 5;  // ~10 сек после смены
+
+    LOG_INFO("Adaptation enabled: preset " + std::to_string(encoder.current_preset_index()) +
+             " (" + std::to_string(preset.width) + "x" + std::to_string(preset.height) + "), " +
+             "bitrate range " + std::to_string(preset.bitrate_kbps_min) + ".." +
              std::to_string(preset.bitrate_kbps_max) + " kbps, current " +
              std::to_string(current_kbps));
 
     while (g_running) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
+        // итерации смены пресета по 2 секунды
         auto now = std::chrono::steady_clock::now();
         if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_adapt).count() < 2000) continue;
         last_adapt = now;
+        iters_since_preset_change++;
 
         uint32_t lost = 0, recv = 0;
         stats_receiver.takeStats(lost, recv);
@@ -103,6 +121,64 @@ int main(int argc, char** argv) {
 
         double loss_pct = 100.0 * lost / total;
 
+        // Обновляем локальную копию пресета — encoder мог применить смену
+        // с прошлой итерации.
+        preset = kPresets[encoder.current_preset_index()];
+
+        // --- Логика смены пресета ---
+        bool preset_switched = false;
+
+        if (loss_pct > 2.0 && current_kbps <= preset.bitrate_kbps_min) {
+            at_floor_count++;
+            at_ceiling_count = 0;
+        } else if (loss_pct < 0.5 && current_kbps >= preset.bitrate_kbps_max) {
+            at_ceiling_count++;
+            at_floor_count = 0;
+        } else {
+            at_floor_count = 0;
+            at_ceiling_count = 0;
+        }
+
+        if (iters_since_preset_change >= PRESET_COOLDOWN_ITERS) {
+            if (at_floor_count >= PRESET_DOWN_ITERS) {
+                int new_idx = encoder.current_preset_index() + 1;
+                if (new_idx < (int)kPresets.size()) {
+                    LOG_INFO("Preset down: " + std::to_string(encoder.current_preset_index()) +
+                             " -> " + std::to_string(new_idx) +
+                             " (" + std::to_string(kPresets[new_idx].width) + "x" +
+                             std::to_string(kPresets[new_idx].height) + ", loss " +
+                             std::to_string(static_cast<int>(loss_pct)) + "%)");
+                    encoder.set_preset(new_idx);
+                    current_kbps = kPresets[new_idx].bitrate_kbps_max;
+                    at_floor_count = 0;
+                    at_ceiling_count = 0;
+                    iters_since_preset_change = 0;
+                    preset_switched = true;
+                } else {
+                    at_floor_count = 0;  // ниже некуда, сбрасываем счётчик
+                }
+            } else if (at_ceiling_count >= PRESET_UP_ITERS) {
+                int new_idx = encoder.current_preset_index() - 1;
+                if (new_idx >= 0) {
+                    LOG_INFO("Preset up: " + std::to_string(encoder.current_preset_index()) +
+                             " -> " + std::to_string(new_idx) +
+                             " (" + std::to_string(kPresets[new_idx].width) + "x" +
+                             std::to_string(kPresets[new_idx].height) + ")");
+                    encoder.set_preset(new_idx);
+                    current_kbps = kPresets[new_idx].bitrate_kbps_min;
+                    at_floor_count = 0;
+                    at_ceiling_count = 0;
+                    iters_since_preset_change = 0;
+                    preset_switched = true;
+                } else {
+                    at_ceiling_count = 0;  // выше некуда
+                }
+            }
+        }
+
+        if (preset_switched) continue;  // не трогаем битрейт на этой итерации
+
+        // --- Адаптация битрейта внутри пресета ---
         if (loss_pct > 2.0) {
             last_loss_seen = now;
             if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_change).count() < 2000) continue;

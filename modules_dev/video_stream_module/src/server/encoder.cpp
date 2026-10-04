@@ -20,8 +20,7 @@ Encoder::~Encoder() {
     if (converted_frame_) av_frame_free(&converted_frame_);
 }
 
-bool Encoder::start() {
-    if (running_) return true;
+bool Encoder::openCodec() {
     // Находим кодек VP9
     const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_VP9);
     if (!codec) {
@@ -38,7 +37,7 @@ bool Encoder::start() {
     codec_ctx_->time_base = av_make_q(1, fps_);
     codec_ctx_->framerate = av_make_q(fps_, 1);
     codec_ctx_->pix_fmt = AV_PIX_FMT_YUV420P;
-    codec_ctx_->bit_rate = bitrate_kbps_ * 1000;
+    codec_ctx_->bit_rate = current_bitrate_kbps_.load() * 1000;
     // Настройки для реального времени
     codec_ctx_->flags |= AV_CODEC_FLAG_QSCALE;
     AVDictionary* opts = nullptr;
@@ -52,6 +51,7 @@ bool Encoder::start() {
     if (avcodec_open2(codec_ctx_, codec, &opts) < 0) {
         LOG_ERROR("Failed to open encoder");
         av_dict_free(&opts);
+        avcodec_free_context(&codec_ctx_);
         return false;
     }
     av_dict_free(&opts);
@@ -60,6 +60,12 @@ bool Encoder::start() {
     // При thread_count=0 это значение выставляет сам libavcodec/libvpx.
     LOG_INFO("Encoder thread_count=" + std::to_string(codec_ctx_->thread_count) +
              " (requested 0=auto)");
+    return true;
+}
+
+bool Encoder::start() {
+    if (running_) return true;
+    if (!openCodec()) return false;
 
     // не создаём sws_ctx здесь – будем создавать при первом кадре
 
@@ -79,16 +85,29 @@ void Encoder::join() {
 
 void Encoder::set_bitrate_kbps(int kbps) {
     // Ограничиваем значение диапазоном текущего пресета
-    const Preset& p = kPresets[current_preset_idx_];
+    const Preset& p = kPresets[current_preset_idx_.load()];
     if (kbps < p.bitrate_kbps_min) kbps = p.bitrate_kbps_min;
     if (kbps > p.bitrate_kbps_max) kbps = p.bitrate_kbps_max;
     // Просто публикуем целевое значение; применит поток энкодера в run()
     target_bitrate_kbps_ = kbps;
 }
 
+void Encoder::set_preset(int idx) {
+    if (idx < 0) idx = 0;
+    if (idx >= (int)kPresets.size()) idx = (int)kPresets.size() - 1;
+    if (idx == current_preset_idx_.load()) return;  // нечего менять
+    target_preset_idx_ = idx;
+    // Не трогаем target_bitrate_kbps_ — поток энкодера применит кламп
+    // по диапазону нового пресета в run() (см. там).
+}
+
 void Encoder::run() {
     AVPacket* pkt = av_packet_alloc();
     AVFrame* input_frame = nullptr;
+
+    // Форсировать I-кадр на следующем закодированном кадре.
+    // Устанавливается в true после пересоздания кодека при смене пресета.
+    bool need_keyframe = false;
 
     // Диагностика: накопленное время кодирования и счётчик кадров для среднего.
     // Локальные переменные — run() вызывается из одного потока, статики не нужны.
@@ -100,14 +119,64 @@ void Encoder::run() {
             continue;
         }
 
+        // Применяем отложенную смену пресета (см. set_preset).
+        // Делаем это здесь, из потока энкодера: codec_ctx_ пересоздаётся,
+        // sws_ctx_ и converted_frame_ сбрасываются (их размер зависит от разрешения).
+        int tgt_preset = target_preset_idx_.load();
+        if (tgt_preset >= 0 && tgt_preset != current_preset_idx_.load()) {
+            const Preset& np = kPresets[tgt_preset];
+            LOG_INFO("Encoder switching preset " + std::to_string(current_preset_idx_.load()) +
+                     " -> " + std::to_string(tgt_preset) +
+                     " (" + std::to_string(np.width) + "x" + std::to_string(np.height) + ")");
+            // Обновляем размеры
+            width_ = np.width;
+            height_ = np.height;
+            // Сбрасываем конвертер — размер изменился
+            if (sws_ctx_) { sws_freeContext(sws_ctx_); sws_ctx_ = nullptr; }
+            if (converted_frame_) { av_frame_free(&converted_frame_); converted_frame_ = nullptr; }
+            last_src_format_ = -1;
+            // Закрываем старый кодек
+            if (codec_ctx_) avcodec_free_context(&codec_ctx_);
+            // Синхронизируем битрейт с новым пресетом, чтобы кодек открылся корректно
+            {
+                int tb = target_bitrate_kbps_.load();
+                if (tb < np.bitrate_kbps_min) tb = np.bitrate_kbps_min;
+                if (tb > np.bitrate_kbps_max) tb = np.bitrate_kbps_max;
+                target_bitrate_kbps_ = tb;
+                current_bitrate_kbps_ = tb;
+            }
+            // Пересоздаём кодек
+            if (!openCodec()) {
+                LOG_ERROR("Failed to recreate codec on preset switch");
+                // Остаёмся с открытым nullptr — следующий avcodec_send_frame упадёт,
+                // но хотя бы не зависнем. Попробуем продолжить; при первом же кадре
+                // кодек надо будет пересоздать заново.
+                // Чтобы избежать креша, пробуем ещё раз тем же пресетом:
+                if (!openCodec()) {
+                    av_frame_free(&input_frame);
+                    break;
+                }
+            }
+            current_preset_idx_ = tgt_preset;
+            target_preset_idx_ = -1;
+            need_keyframe = true;
+        }
+
         // Применяем отложенное изменение битрейта (см. set_bitrate_kbps).
         // Делаем это здесь, из потока энкодера, чтобы не трогать codec_ctx_ из чужого потока.
         int target = target_bitrate_kbps_.load();
+        // Клампим по диапазону текущего пресета — после смены пресета target мог выйти за пределы
+        {
+            const Preset& cur = kPresets[current_preset_idx_.load()];
+            if (target < cur.bitrate_kbps_min) target = cur.bitrate_kbps_min;
+            if (target > cur.bitrate_kbps_max) target = cur.bitrate_kbps_max;
+        }
         if (target != current_bitrate_kbps_.load()) {
             int64_t br = static_cast<int64_t>(target) * 1000;
             codec_ctx_->bit_rate = br;
             av_opt_set_int(codec_ctx_, "b", br, 0); // set bitrate
             current_bitrate_kbps_ = target;
+            target_bitrate_kbps_ = target;
         }
 
         AVFrame* frame_to_encode = input_frame;
@@ -160,6 +229,13 @@ void Encoder::run() {
         }
         else {
             // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " already in YUV420P");
+        }
+
+        // Форсируем I-кадр после смены пресета, чтобы клиентский декодер
+        // мог заново синхронизироваться с новым разрешением.
+        if (need_keyframe) {
+            frame_to_encode->pict_type = AV_PICTURE_TYPE_I;
+            need_keyframe = false;
         }
 
         // Диагностика: засекаем время на send_frame + receive_packet.
