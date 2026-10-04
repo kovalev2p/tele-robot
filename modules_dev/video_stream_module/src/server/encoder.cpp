@@ -5,7 +5,8 @@
 Encoder::Encoder(int width, int height, int bitrate_kbps, int fps,
                  ThreadSafeQueue<AVFrame*>& input_queue,
                  ThreadSafeQueue<AVPacket*>& output_queue)
-    : width_(width), height_(height), bitrate_kbps_(bitrate_kbps), fps_(fps),
+    : input_width_(width), input_height_(height),
+      width_(width), height_(height), bitrate_kbps_(bitrate_kbps), fps_(fps),
       in_queue_(input_queue), out_queue_(output_queue), running_(false) 
 {
     current_bitrate_kbps_ = bitrate_kbps;
@@ -183,9 +184,14 @@ void Encoder::run() {
         encode_frame_counter_++;
         // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " prepare");
 
-        // Если формат не YUV420P, конвертируем
-        if (input_frame->format != AV_PIX_FMT_YUV420P) {
-            // Проверяем, нужно ли пересоздать sws_ctx (изменился формат)
+        // Конвертируем, если нужно: либо формат не YUV420P, либо размеры входа
+        // и выхода не совпадают (после смены пресета камера всё ещё отдаёт
+        // исходное разрешение, а кодер настроен на новое).
+        bool need_convert = (input_frame->format != AV_PIX_FMT_YUV420P) ||
+                            (input_frame->width != width_) ||
+                            (input_frame->height != height_);
+        if (need_convert) {
+            // Проверяем, нужно ли пересоздать sws_ctx (изменился формат или размеры)
             if (!sws_ctx_ || last_src_format_ != input_frame->format) {
                 // Освобождаем старый, если был
                 if (sws_ctx_) {
@@ -197,8 +203,9 @@ void Encoder::run() {
                     converted_frame_ = nullptr;
                 }
 
-                // Создаём новый sws_ctx
-                sws_ctx_ = sws_getContext(width_, height_, (AVPixelFormat)input_frame->format,
+                // Создаём новый sws_ctx: источник — размеры камеры (input_*),
+                // назначение — текущий пресет (width_/height_).
+                sws_ctx_ = sws_getContext(input_width_, input_height_, (AVPixelFormat)input_frame->format,
                                           width_, height_, AV_PIX_FMT_YUV420P,
                                           SWS_BILINEAR, nullptr, nullptr, nullptr);
                 if (!sws_ctx_) {
@@ -220,8 +227,8 @@ void Encoder::run() {
                 }
             }
 
-            // Выполняем конвертацию
-            sws_scale(sws_ctx_, input_frame->data, input_frame->linesize, 0, height_,
+            // Выполняем конвертацию (source_rows = input_height_, т.к. читаем из входного кадра)
+            sws_scale(sws_ctx_, input_frame->data, input_frame->linesize, 0, input_height_,
                       converted_frame_->data, converted_frame_->linesize);
             converted_frame_->pts = input_frame->pts;
             frame_to_encode = converted_frame_;

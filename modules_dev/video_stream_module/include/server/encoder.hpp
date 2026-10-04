@@ -59,6 +59,10 @@ private:
     // Используется и в start(), и при смене пресета в run().
     bool openCodec();
 
+    // Размер кадров на входе (от камеры) — фиксирован на всё время работы.
+    // Ширина/высота кодера (width_/height_) может меняться при смене пресета.
+    int input_width_, input_height_;
+
     int width_, height_, bitrate_kbps_, fps_;
     ThreadSafeQueue<AVFrame*>& in_queue_;
     ThreadSafeQueue<AVPacket*>& out_queue_;
