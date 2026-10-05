@@ -71,6 +71,12 @@ void Sender::run() {
         uint16_t frag_num = 0;
         uint16_t total_frags = (data_size + MAX_PAYLOAD_SIZE - 1) / MAX_PAYLOAD_SIZE;
         uint8_t frag_flags = (pkt->flags & AV_PKT_FLAG_KEY) ? FRAG_FLAG_KEYFRAME : 0;
+        // Диагностика: размер пакета и признак keyframe. Нужно для понимания,
+        // пролезают ли keyframe'ы через узкий канал (tbf burst) или нет.
+        LOG_DEBUG("Frame " + std::to_string(frame_id) +
+                  " size=" + std::to_string(data_size) +
+                  " frags=" + std::to_string(total_frags) +
+                  " keyframe=" + (frag_flags ? "yes" : "no"));
         // LOG_DEBUG("Frame " + std::to_string(frame_id) + " starting to send");
         while (offset < data_size) {
             size_t chunk_size = std::min(MAX_PAYLOAD_SIZE, data_size - offset);

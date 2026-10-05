@@ -98,6 +98,11 @@ void Decoder::run() {
             AVFrame* out_frame = av_frame_alloc();
             av_frame_ref(out_frame, frame);
             out_queue_.push(out_frame);
+
+            // Диагностика: успешно декодированный кадр. Показывает, прорывается
+            // ли декодер к рабочему состоянию после потерь.
+            LOG_DEBUG("Decoded frame pts=" + std::to_string(frame->pts) +
+                      " size=" + std::to_string(frame->width) + "x" + std::to_string(frame->height));
         }
         av_packet_free(&pkt);
     }

@@ -150,7 +150,10 @@ void Receiver::run() {
             have_last_frame_ = true;
             received_frames_++;
 
-            LOG_DEBUG("Frame " + std::to_string(frame_id) + " reassembled");
+            // Диагностика: собранный кадр + его тип. Показывает, доходят ли
+            // keyframe'ы до клиента, или теряются по дороге.
+            LOG_DEBUG("Frame " + std::to_string(frame_id) + " reassembled (keyframe=" +
+                      ((hdr.flags & FRAG_FLAG_KEYFRAME) ? "yes" : "no") + ")");
         }
         // Удаляем завершённые или устаревшие буферы
         auto now = std::chrono::steady_clock::now();
