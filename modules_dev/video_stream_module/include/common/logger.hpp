@@ -14,6 +14,25 @@ enum class LogLevel { ERROR, WARN, INFO, DEBUG };
 // чем указанный здесь, не выводятся.
 constexpr LogLevel LOG_LEVEL = LogLevel::INFO;
 
+// Групповые флаги для DEBUG-логов. Работают как дополнительный фильтр поверх
+// LOG_LEVEL: даже при LOG_LEVEL == DEBUG сообщение выведется только если
+// соответствующий флаг выставлен в true. Позволяет точечно включать нужный
+// поток отладки, не засоряя лог остальными.
+
+// Пошаговый трейс обработки каждого кадра через конвейер
+// (capture → encoder → sender). Очень шумный — по строке на каждый шаг,
+// ~150 строк/сек при 30 fps. Включать только для трассировки конкретного кадра.
+constexpr bool ENABLE_DEBUG_LOG_PIPELINE_FRAMES = false;
+
+// Диагностика поведения при плохой сети: размеры кадров, признак keyframe,
+// потери, таймауты сборки, результат декодирования. Помогает понять, почему
+// при потерях клиент не может восстановиться.
+constexpr bool ENABLE_DEBUG_LOG_KEYFRAME_CONGESTION = false;
+
+// Периодические агрегаты (fps камеры, среднее время кодирования, отсутствие
+// отчётов статистики). Одна строка на компонент раз в 2 секунды.
+constexpr bool ENABLE_DEBUG_LOG_PERIODIC_STATS = false;
+
 std::string to_timestamp_ms(std::chrono::system_clock::time_point tp);
 
 

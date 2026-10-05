@@ -140,9 +140,11 @@ void Receiver::run() {
                 if (frame_id > last_frame_id_ + 1) {
                     uint32_t gap = frame_id - last_frame_id_ - 1;
                     lost_frames_ += gap;
-                    LOG_DEBUG("Frame loss detected: " + std::to_string(gap) +
-                              " frames (between " + std::to_string(last_frame_id_) +
-                              " and " + std::to_string(frame_id) + ")");
+                    if (ENABLE_DEBUG_LOG_KEYFRAME_CONGESTION) {
+                        LOG_DEBUG("Frame loss detected: " + std::to_string(gap) +
+                                  " frames (between " + std::to_string(last_frame_id_) +
+                                  " and " + std::to_string(frame_id) + ")");
+                    }
                 }
                 // frame_id <= last_frame_id_ означает перезапуск сервера — не считаем потерей
             }
@@ -152,8 +154,10 @@ void Receiver::run() {
 
             // Диагностика: собранный кадр + его тип. Показывает, доходят ли
             // keyframe'ы до клиента, или теряются по дороге.
-            LOG_DEBUG("Frame " + std::to_string(frame_id) + " reassembled (keyframe=" +
-                      ((hdr.flags & FRAG_FLAG_KEYFRAME) ? "yes" : "no") + ")");
+            if (ENABLE_DEBUG_LOG_KEYFRAME_CONGESTION) {
+                LOG_DEBUG("Frame " + std::to_string(frame_id) + " reassembled (keyframe=" +
+                          ((hdr.flags & FRAG_FLAG_KEYFRAME) ? "yes" : "no") + ")");
+            }
         }
         // Удаляем завершённые или устаревшие буферы
         auto now = std::chrono::steady_clock::now();
@@ -161,7 +165,9 @@ void Receiver::run() {
             if (it2->second.complete) {
                 it2 = buffers_.erase(it2);
             } else if (std::chrono::duration_cast<std::chrono::milliseconds>(now - it2->second.last_update).count() > TIMEOUT_MS) {
-                LOG_DEBUG("Frame " + std::to_string(it2->first) + " timed out, dropping");
+                if (ENABLE_DEBUG_LOG_KEYFRAME_CONGESTION) {
+                    LOG_DEBUG("Frame " + std::to_string(it2->first) + " timed out, dropping");
+                }
                 it2 = buffers_.erase(it2);
             } else {
                 ++it2;

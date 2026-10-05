@@ -241,7 +241,9 @@ void Capture::run() {
                 av_frame_ref(out_frame, frame);
                 out_queue_.push(out_frame);
                 capture_frame_counter_++;
-                // LOG_DEBUG("Raw frame " + std::to_string(capture_frame_counter_) + " captured");
+                if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
+                    LOG_DEBUG("Raw frame " + std::to_string(capture_frame_counter_) + " captured");
+                }
                 
                 // диагностика fps
                 fps_window_frames++;
@@ -249,10 +251,12 @@ void Capture::run() {
                 auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                       now_fps - fps_window_start).count();
                 if (elapsed_ms >= 2000) {
-                    double fps = 1000.0 * fps_window_frames / elapsed_ms;
-                    LOG_DEBUG("Capture fps: " + std::to_string(fps) +
-                             " (" + std::to_string(fps_window_frames) +
-                             " frames in " + std::to_string(elapsed_ms) + " ms)");
+                    if (ENABLE_DEBUG_LOG_PERIODIC_STATS) {
+                        double fps = 1000.0 * fps_window_frames / elapsed_ms;
+                        LOG_DEBUG("Capture fps: " + std::to_string(fps) +
+                                 " (" + std::to_string(fps_window_frames) +
+                                 " frames in " + std::to_string(elapsed_ms) + " ms)");
+                    }
                     fps_window_start = now_fps;
                     fps_window_frames = 0;
                 }

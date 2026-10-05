@@ -202,7 +202,9 @@ void Encoder::run() {
 
         AVFrame* frame_to_encode = input_frame;
         encode_frame_counter_++;
-        // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " prepare");
+        if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
+            LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " prepare");
+        }
 
         // Конвертируем, если нужно: либо формат не YUV420P, либо размеры входа
         // и выхода не совпадают (после смены пресета камера всё ещё отдаёт
@@ -252,10 +254,14 @@ void Encoder::run() {
                       converted_frame_->data, converted_frame_->linesize);
             converted_frame_->pts = input_frame->pts;
             frame_to_encode = converted_frame_;
-            // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " converted to YUV420P");
+            if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
+                LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " converted to YUV420P");
+            }
         }
         else {
-            // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " already in YUV420P");
+            if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
+                LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " already in YUV420P");
+            }
         }
 
         if (need_keyframe) {
@@ -282,7 +288,9 @@ void Encoder::run() {
             av_frame_free(&input_frame);
             continue;
         }
-        // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " sent for encoding");
+        if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
+            LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " sent for encoding");
+        }
         while (ret >= 0) {
             ret = avcodec_receive_packet(codec_ctx_, pkt);
             if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
@@ -297,17 +305,21 @@ void Encoder::run() {
             av_packet_unref(pkt);
         }
         av_frame_free(&input_frame);
-        // LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " encoded");
+        if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
+            LOG_DEBUG("Enc frame " + std::to_string(encode_frame_counter_) + " encoded");
+        }
 
         // Диагностика: усредняем время кодирования и логируем каждые 30 кадров.
         auto t_end = std::chrono::steady_clock::now();
         encode_time_acc += (t_end - t_start);
         encode_time_count++;
         if (encode_time_count >= 30) {
-            auto avg_ms = std::chrono::duration_cast<std::chrono::milliseconds>(encode_time_acc).count()
-                          / encode_time_count;
-            LOG_DEBUG("Encoder avg time per frame: " + std::to_string(avg_ms) + " ms " +
-                     "(bitrate=" + std::to_string(current_bitrate_kbps_.load()) + " kbps)");
+            if (ENABLE_DEBUG_LOG_PERIODIC_STATS) {
+                auto avg_ms = std::chrono::duration_cast<std::chrono::milliseconds>(encode_time_acc).count()
+                              / encode_time_count;
+                LOG_DEBUG("Encoder avg time per frame: " + std::to_string(avg_ms) + " ms " +
+                         "(bitrate=" + std::to_string(current_bitrate_kbps_.load()) + " kbps)");
+            }
             encode_time_acc = std::chrono::steady_clock::duration::zero();
             encode_time_count = 0;
         }

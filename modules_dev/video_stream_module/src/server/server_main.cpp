@@ -126,7 +126,9 @@ int main(int argc, char** argv) {
         double loss_pct;
         if (total == 0) {
             loss_pct = 100.0;
-            LOG_DEBUG("No client stats this interval — treating as 100% loss");
+            if (ENABLE_DEBUG_LOG_PERIODIC_STATS) {
+                LOG_DEBUG("No client stats this interval — treating as 100% loss");
+            }
         } else {
             loss_pct = 100.0 * lost / total;
         }

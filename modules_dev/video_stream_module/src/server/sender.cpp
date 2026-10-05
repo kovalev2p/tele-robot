@@ -64,7 +64,9 @@ void Sender::run() {
         if (!in_queue_.pop(pkt, 10)) continue;
         // Фрагментируем
         uint32_t frame_id = frame_counter_++;
-        // LOG_DEBUG("Frame " + std::to_string(frame_id) + " prepate to send");
+        if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
+            LOG_DEBUG("Frame " + std::to_string(frame_id) + " prepate to send");
+        }
         const uint8_t* data = pkt->data;
         size_t data_size = pkt->size;
         size_t offset = 0;
@@ -73,11 +75,15 @@ void Sender::run() {
         uint8_t frag_flags = (pkt->flags & AV_PKT_FLAG_KEY) ? FRAG_FLAG_KEYFRAME : 0;
         // Диагностика: размер пакета и признак keyframe. Нужно для понимания,
         // пролезают ли keyframe'ы через узкий канал (tbf burst) или нет.
-        LOG_DEBUG("Frame " + std::to_string(frame_id) +
-                  " size=" + std::to_string(data_size) +
-                  " frags=" + std::to_string(total_frags) +
-                  " keyframe=" + (frag_flags ? "yes" : "no"));
-        // LOG_DEBUG("Frame " + std::to_string(frame_id) + " starting to send");
+        if (ENABLE_DEBUG_LOG_KEYFRAME_CONGESTION) {
+            LOG_DEBUG("Frame " + std::to_string(frame_id) +
+                      " size=" + std::to_string(data_size) +
+                      " frags=" + std::to_string(total_frags) +
+                      " keyframe=" + (frag_flags ? "yes" : "no"));
+        }
+        if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
+            LOG_DEBUG("Frame " + std::to_string(frame_id) + " starting to send");
+        }
         while (offset < data_size) {
             size_t chunk_size = std::min(MAX_PAYLOAD_SIZE, data_size - offset);
             FragmentHeader hdr{frame_id, frag_num, total_frags, frag_flags};
@@ -94,7 +100,9 @@ void Sender::run() {
             offset += chunk_size;
             frag_num++;
         }
-        // LOG_DEBUG("Frame " + std::to_string(frame_id) + " sent");
+        if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
+            LOG_DEBUG("Frame " + std::to_string(frame_id) + " sent");
+        }
         av_packet_free(&pkt);
     }
     LOG_INFO("Sender thread stopped");

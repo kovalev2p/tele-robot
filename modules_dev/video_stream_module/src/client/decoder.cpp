@@ -101,8 +101,10 @@ void Decoder::run() {
 
             // Диагностика: успешно декодированный кадр. Показывает, прорывается
             // ли декодер к рабочему состоянию после потерь.
-            LOG_DEBUG("Decoded frame pts=" + std::to_string(frame->pts) +
-                      " size=" + std::to_string(frame->width) + "x" + std::to_string(frame->height));
+            if (ENABLE_DEBUG_LOG_KEYFRAME_CONGESTION) {
+                LOG_DEBUG("Decoded frame pts=" + std::to_string(frame->pts) +
+                          " size=" + std::to_string(frame->width) + "x" + std::to_string(frame->height));
+            }
         }
         av_packet_free(&pkt);
     }
