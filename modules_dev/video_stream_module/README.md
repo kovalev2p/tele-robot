@@ -1,3 +1,8 @@
+Установка утилит для компиляции:
+```bash
+sudo apt install build-essential cmake pkg-config
+```
+
 Установка зависимостей:
 ```bash
 sudo apt install libavcodec-dev libavformat-dev libavdevice-dev libavutil-dev libswscale-dev libvpx-dev libsdl2-dev
@@ -32,3 +37,12 @@ sudo tc qdisc del dev lo root
 ```sh
 v4l2-ctl -d /dev/video0 --list-formats-ext
 ```
+
+Проверка наличия кодека vp9:
+```bash
+sudo apt install ffmpeg
+ffmpeg -encoders 2>/dev/null | grep vp9
+```
+
+Ожидаемая строка: `V....D libvpx-vp9 libvpx VP9 (codec vp9)`.  
+При запуске сервера без кодека выведется `VP9 encoder not found`.
