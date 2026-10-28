@@ -3,18 +3,55 @@
 sudo apt install build-essential cmake pkg-config
 ```
 
-Установка зависимостей:
+Установка зависимостей:  
+полная:
 ```bash
 sudo apt install libavcodec-dev libavformat-dev libavdevice-dev libavutil-dev libswscale-dev libvpx-dev libsdl2-dev
 ```
+для сервера (без SDL2):
+```bash
+sudo apt install libavcodec-dev libavformat-dev libavdevice-dev libavutil-dev libswscale-dev libvpx-dev
+```
 
-Запуск:
+Комиляция:
+
+клиент + сервер
+```bash
+cd video_stream_module
+mkdir -p build
+cd build
+cmake -DCMAKE_BUILD_TYPE=Release ..
+make -j$(nproc)
+```
+
+только сервер:
+```bash
+cd video_stream_module
+mkdir -p build
+cd build
+cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_CLIENT=OFF ..
+make -j$(nproc)
+```
+
+только клиент:
+```bash
+cd video_stream_module
+mkdir -p build
+cd build
+cmake -DCMAKE_BUILD_TYPE=Release ..
+make -j$(nproc) video_client
+```
+
+без доп. флагов:
 ```bash
 cd video_stream_module
 mkdir build && cd build
 cmake ..
 make -j$(nproc)
+```
 
+Запуск:
+```bash
 ./video_server
 ./video_client
 ```

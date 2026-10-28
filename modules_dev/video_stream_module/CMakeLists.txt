@@ -5,36 +5,44 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -pthread")
 
+# Клиент требует SDL2, сервер — нет. На headless-платах (например, ARM-устройствах
+# без дисплея) SDL2 не нужен, поэтому клиент можно отключить при конфигурации:
+#   cmake -DBUILD_CLIENT=OFF ..
+option(BUILD_CLIENT "Build video_client (requires SDL2)" ON)
+
 # Находим FFmpeg компоненты
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(FFMPEG REQUIRED
+pkg_check_modules(FFMPEG
     libavcodec
     libavformat
     libavdevice
     libavutil
     libswscale
 )
-# if(NOT FFMPEG_FOUND)
-#     message(FATAL_ERROR
-#         "FFmpeg libraries not found!\n"
-#         "Please install the required packages:\n"
-#         "  sudo apt install libavcodec-dev libavformat-dev libavdevice-dev libavutil-dev libswscale-dev libvpx-dev\n"
-#         "For other distributions, please install the equivalent development packages for FFmpeg (with VP9 support)."
-#     )
-# endif()
+if(NOT FFMPEG_FOUND)
+    message(FATAL_ERROR
+        "FFmpeg libraries not found!\n"
+        "Please install the required packages:\n"
+        "  sudo apt install libavcodec-dev libavformat-dev libavdevice-dev libavutil-dev libswscale-dev libvpx-dev\n"
+        "For other distributions, please install the equivalent development packages for FFmpeg (with VP9 support)."
+    )
+endif()
 
-# Находим SDL2
-find_package(SDL2 REQUIRED)
-# Если не находится, можно использовать pkg-config:
-# pkg_check_modules(SDL2 REQUIRED sdl2)
-# if(NOT SDL2_FOUND)
-#     message(FATAL_ERROR
-#         "SDL2 library not found!\n"
-#         "Please install:\n"
-#         "  sudo apt install libsdl2-dev\n"
-#         "For other distributions, install the SDL2 development package."
-#     )
-# endif()
+# Находим SDL2 — только если собираем клиент.
+if(BUILD_CLIENT)
+    find_package(SDL2)
+    # Если не находится, можно использовать pkg-config:
+    # pkg_check_modules(SDL2 REQUIRED sdl2)
+    if(NOT SDL2_FOUND)
+        message(FATAL_ERROR
+            "SDL2 library not found!\n"
+            "Please install:\n"
+            "  sudo apt install libsdl2-dev\n"
+            "For other distributions, install the SDL2 development package.\n"
+            "Or configure with -DBUILD_CLIENT=OFF to build only the server."
+        )
+    endif()
+endif()
 
 # Общие заголовки
 include_directories(include)
@@ -58,21 +66,23 @@ target_link_libraries(video_server
 )
 target_compile_options(video_server PRIVATE ${FFMPEG_CFLAGS_OTHER})
 
-# Клиент
-add_executable(video_client
-    src/common/logger.cpp
-    src/common/protocol.cpp
-    src/client/receiver.cpp
-    src/client/decoder.cpp
-    src/client/renderer.cpp
-    src/client/stats_sender.cpp
-    src/client/client_main.cpp
-)
+# Клиент — только если включён BUILD_CLIENT.
+if(BUILD_CLIENT)
+    add_executable(video_client
+        src/common/logger.cpp
+        src/common/protocol.cpp
+        src/client/receiver.cpp
+        src/client/decoder.cpp
+        src/client/renderer.cpp
+        src/client/stats_sender.cpp
+        src/client/client_main.cpp
+    )
 
-target_include_directories(video_client PRIVATE include)
-target_link_libraries(video_client
-    ${FFMPEG_LIBRARIES}
-    ${SDL2_LIBRARIES}
-    pthread
-)
-target_compile_options(video_client PRIVATE ${FFMPEG_CFLAGS_OTHER})
+    target_include_directories(video_client PRIVATE include)
+    target_link_libraries(video_client
+        ${FFMPEG_LIBRARIES}
+        ${SDL2_LIBRARIES}
+        pthread
+    )
+    target_compile_options(video_client PRIVATE ${FFMPEG_CFLAGS_OTHER})
+endif()
