@@ -42,6 +42,7 @@ private:
         std::vector<std::vector<uint8_t>> fragments; // индекс = frag_num
         bool complete = false;
         std::chrono::steady_clock::time_point last_update;
+        StreamCodec codec = StreamCodec::UNKNOWN;    // тип кодека кадра
     };
     std::unordered_map<uint32_t, FragmentBuffer> buffers_;
     std::mutex buffers_mtx_;

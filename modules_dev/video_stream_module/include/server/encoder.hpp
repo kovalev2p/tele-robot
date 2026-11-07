@@ -4,6 +4,7 @@
 #include <queue>
 #include <vector>
 #include "common/thread_safe_queue.hpp"
+#include "common/protocol.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -46,6 +47,11 @@ public:
     int current_bitrate_kbps() const { return current_bitrate_kbps_.load(); }
     int current_preset_index() const { return current_preset_idx_.load(); }
 
+    // Тип кодека, которым энкодер кодирует поток. Определяется при первом
+    // открытии кодека (см. openCodec()) и не меняется в течение жизни объекта.
+    // Используется Sender'ом для заполнения codec в заголовке фрагмента.
+    StreamCodec stream_codec() const { return stream_codec_; }
+
     // Установка целевого пресета. Применяется потоком энкодера между кадрами:
     // кодек пересоздаётся с новым разрешением, следующий кадр форсируется
     // как keyframe, битрейт сбрасывается в границу нового пресета.
@@ -55,8 +61,15 @@ public:
 private:
     void run();
 
+    // Пытается открыть конкретный энкодер по имени. Возвращает true при успехе,
+    // заполняет codec_ctx_ и stream_codec_. Используется openCodec() для
+    // перебора кандидатов (libx264 → h264_v4l2m2m → libvpx-vp9).
+    bool tryOpenEncoder(const char* name, StreamCodec type);
+
     // Вспомогательная: (пере)создать codec_ctx_ с текущими width_/height_/fps_/битрейтом.
     // Используется и в start(), и при смене пресета в run().
+    // При первом вызове перебирает доступные энкодеры (см. tryOpenEncoder),
+    // при последующих — переоткрывает уже выбранный.
     bool openCodec();
 
     // Применяет параметры rate control (bit_rate, rc_max_rate, gop_size)
@@ -74,6 +87,11 @@ private:
     std::atomic<bool> running_;
     std::thread thread_;
     AVCodecContext* codec_ctx_ = nullptr;
+
+    // Выбранный энкодер фиксируется при первом успешном openCodec()
+    // и переиспользуется при смене пресета — кодек не меняется на лету.
+    const char* selected_encoder_name_ = nullptr;
+    StreamCodec stream_codec_ = StreamCodec::UNKNOWN;
 
     // Для динамической конвертации
     SwsContext* sws_ctx_ = nullptr;

@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include <cstring>
 #include <sys/time.h>
+#include <cstdint>
 
 Receiver::Receiver(int port, ThreadSafeQueue<AVPacket*>& output_queue)
     : port_(port), out_queue_(output_queue), running_(false), sockfd_(-1) {}
@@ -87,6 +88,7 @@ void Receiver::run() {
             fb.fragments.resize(total_frags);
             fb.complete = false;
             fb.last_update = std::chrono::steady_clock::now();
+            fb.codec = hdr.codec;
             it = buffers_.emplace(frame_id, std::move(fb)).first;
         }
         FragmentBuffer& fb = it->second;
@@ -132,6 +134,11 @@ void Receiver::run() {
             if (hdr.flags & FRAG_FLAG_KEYFRAME) {
                 pkt->flags |= AV_PKT_FLAG_KEY;
             }
+            // Тип кодека передаём декодеру через opaque (av_packet_free его не трогает).
+            // Decoder прочитает его и, если кодек отличается от текущего, пересоздаст
+            // контекст. Упаковка в void* безопасна для uint8_t.
+            pkt->opaque = reinterpret_cast<void*>(static_cast<uintptr_t>(hdr.codec));
+
             out_queue_.push(pkt);
             fb.complete = true;
 

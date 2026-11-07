@@ -10,6 +10,20 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -pthread")
 #   cmake -DBUILD_CLIENT=OFF ..
 option(BUILD_CLIENT "Build video_client (requires SDL2)" ON)
 
+# Опция GPL-сборки. Включает libx264 (энкодер H.264) в цепочку выбора кодека
+# на сервере. Требует FFmpeg, собранного с --enable-gpl --enable-libx264.
+# Сборки с этим флагом НЕЛЬЗЯ распространять (передавать коллегам, класть
+# в релизы, CI-артефакты, Docker-образы) — только локальные тесты.
+option(ENABLE_LIBX264 "Build with libx264 (GPL). LOCAL TESTING ONLY, do not distribute binaries!" OFF)
+if(ENABLE_LIBX264)
+    message(WARNING "============================================================")
+    message(WARNING "  BUILD WITH GPL (libx264) ENABLED.")
+    message(WARNING "  Local testing only!")
+    message(WARNING "  Binaries built with this flag MUST NOT be distributed.")
+    message(WARNING "============================================================")
+endif()
+# TODO: добавить варнинг в код video_server
+
 # Находим FFmpeg компоненты
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFMPEG
@@ -85,4 +99,10 @@ if(BUILD_CLIENT)
         pthread
     )
     target_compile_options(video_client PRIVATE ${FFMPEG_CFLAGS_OTHER})
+endif()
+
+# Проброс ENABLE_LIBX264 в код сервера — только для серверного таргета,
+# потому что декодер H.264 не требует GPL => на клиенте доступен всегда.
+if(ENABLE_LIBX264)
+    target_compile_definitions(video_server PRIVATE ENABLE_LIBX264=1)
 endif()

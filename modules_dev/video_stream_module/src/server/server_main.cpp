@@ -62,6 +62,12 @@ int main(int argc, char** argv) {
         LOG_ERROR("Failed to start encoder");
         return 1;
     }
+
+    // Сообщаем Sender'у, каким кодеком кодирует Encoder. Вызываем между
+    // Encoder::start() (кодек уже выбран) и Sender::start() (ещё не начал
+    // читать очередь), чтобы не было гонки за stream_codec_.
+    sender.set_stream_codec(encoder.stream_codec());
+
     if (!sender.start()) {
         LOG_ERROR("Failed to start sender");
         return 1;

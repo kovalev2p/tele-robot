@@ -1,5 +1,6 @@
 #include "client/decoder.hpp"
 #include "common/logger.hpp"
+#include <cstdint>
 
 Decoder::Decoder(ThreadSafeQueue<AVPacket*>& input_queue,
                  ThreadSafeQueue<AVFrame*>& output_queue)
@@ -12,11 +13,24 @@ Decoder::~Decoder() {
     if (sws_ctx_) sws_freeContext(sws_ctx_);
 }
 
-bool Decoder::start() {
-    if (running_) return true;
-    const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_VP9);
+bool Decoder::openDecoder(StreamCodec type) {
+    AVCodecID av_id;
+    const char* name;
+    switch (type) {
+        case StreamCodec::VP9:  av_id = AV_CODEC_ID_VP9;  name = "VP9";  break;
+        case StreamCodec::H264: av_id = AV_CODEC_ID_H264; name = "H264"; break;
+        default:
+            LOG_ERROR("openDecoder: unsupported codec type " + std::to_string((int)type));
+            return false;
+    }
+
+    if (codec_ctx_) {
+        avcodec_free_context(&codec_ctx_);
+    }
+
+    const AVCodec* codec = avcodec_find_decoder(av_id);
     if (!codec) {
-        LOG_ERROR("VP9 decoder not found");
+        LOG_ERROR(std::string(name) + " decoder not found");
         return false;
     }
     codec_ctx_ = avcodec_alloc_context3(codec);
@@ -24,11 +38,21 @@ bool Decoder::start() {
         LOG_ERROR("Failed to allocate decoder context");
         return false;
     }
-    // Открываем декодер
     if (avcodec_open2(codec_ctx_, codec, nullptr) < 0) {
-        LOG_ERROR("Failed to open decoder");
+        LOG_ERROR(std::string("Failed to open ") + name + " decoder");
+        avcodec_free_context(&codec_ctx_);
         return false;
     }
+    current_codec_ = type;
+    LOG_INFO(std::string("Decoder opened: ") + name);
+    return true;
+}
+
+bool Decoder::start() {
+    if (running_) return true;
+    // Стартуем с VP9 (историческое поведение проекта). Если сервер пришлёт
+    // другой кодек, run() пересоздаст декодер по первому же кадру.
+    if (!openDecoder(StreamCodec::VP9)) return false;
     running_ = true;
     thread_ = std::thread(&Decoder::run, this);
     LOG_INFO("Decoder started");
@@ -53,6 +77,23 @@ void Decoder::run() {
         // ссылающиеся на потерянный. Для этого нужно отслеживать разрыв в frame_id
         // (сейчас frame_id не используется при сборке, но доступен как pkt->pts)
         // и ждать следующего keyframe, сбрасывая декодер через avcodec_flush_buffers().
+
+        // Определяем кодек кадра из opaque (Receiver упаковал туда StreamCodec).
+        // Если кодек отличается от текущего — пересоздаём декодер и сбрасываем
+        // состояние (первый кадр нового кодека должен быть keyframe'ом, сервер
+        // его форсирует при смене пресета или первом кадре).
+        StreamCodec pkt_codec = static_cast<StreamCodec>(
+            reinterpret_cast<uintptr_t>(pkt->opaque));
+        if (pkt_codec != StreamCodec::UNKNOWN && pkt_codec != current_codec_) {
+            LOG_INFO("Decoder switching codec " + std::to_string((int)current_codec_) +
+                     " -> " + std::to_string((int)pkt_codec));
+            if (!openDecoder(pkt_codec)) {
+                LOG_ERROR("Failed to switch decoder codec, dropping packet");
+                av_packet_free(&pkt);
+                continue;
+            }
+            avcodec_flush_buffers(codec_ctx_);
+        }
 
         int ret = avcodec_send_packet(codec_ctx_, pkt);
         if (ret < 0) {

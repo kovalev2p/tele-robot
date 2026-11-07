@@ -86,7 +86,7 @@ void Sender::run() {
         }
         while (offset < data_size) {
             size_t chunk_size = std::min(MAX_PAYLOAD_SIZE, data_size - offset);
-            FragmentHeader hdr{frame_id, frag_num, total_frags, frag_flags};
+            FragmentHeader hdr{frame_id, frag_num, total_frags, frag_flags, stream_codec_};
             uint8_t* buf_ptr = buffer;
             serializeHeader(hdr, buf_ptr);
             buf_ptr += HEADER_SIZE;

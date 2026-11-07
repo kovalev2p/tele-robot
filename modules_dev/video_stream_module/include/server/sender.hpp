@@ -22,6 +22,12 @@ public:
     void stop();
     void join();
 
+    // Установка типа кодека, которым закодированы пакеты в in_queue_.
+    // Заполняется в заголовке каждого фрагмента. Меняется только при
+    // перезапуске сервера с другим кодеком, поэтому вызывается один раз
+    // после Encoder::start() и до Sender::start().
+    void set_stream_codec(StreamCodec codec) { stream_codec_ = codec; }
+
 private:
     void run();
 
@@ -33,4 +39,5 @@ private:
     int sockfd_;
     struct sockaddr_in dest_addr_;
     uint32_t frame_counter_ = 0;
+    StreamCodec stream_codec_ = StreamCodec::UNKNOWN;
 };

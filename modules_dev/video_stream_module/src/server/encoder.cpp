@@ -1,6 +1,7 @@
 #include "server/encoder.hpp"
 #include "common/logger.hpp"
 #include <stdexcept>
+#include <cstring>
 
 Encoder::Encoder(int width, int height, int bitrate_kbps, int fps,
                  ThreadSafeQueue<AVFrame*>& input_queue,
@@ -42,48 +43,91 @@ void Encoder::applyRateControl(int64_t br) {
     codec_ctx_->gop_size = fps_ * KEYFRAMES_PER_SECOND;
 }
 
-bool Encoder::openCodec() {
-    // Находим кодек VP9
-    const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_VP9);
-    if (!codec) {
-        LOG_ERROR("VP9 encoder not found");
-        return false;
-    }
-    codec_ctx_ = avcodec_alloc_context3(codec);
-    if (!codec_ctx_) {
-        LOG_ERROR("Failed to allocate encoder context");
-        return false;
-    }
+bool Encoder::tryOpenEncoder(const char* name, StreamCodec type) {
+    const AVCodec* codec = avcodec_find_encoder_by_name(name);
+    if (!codec) return false;
+
+    AVCodecContext* ctx = avcodec_alloc_context3(codec);
+    if (!ctx) return false;
+
+    // Временно подменяем codec_ctx_, чтобы applyRateControl() писал в новый контекст
+    AVCodecContext* prev_ctx = codec_ctx_;
+    codec_ctx_ = ctx;
+
     codec_ctx_->width = width_;
     codec_ctx_->height = height_;
     codec_ctx_->time_base = av_make_q(1, fps_);
     codec_ctx_->framerate = av_make_q(fps_, 1);
     codec_ctx_->pix_fmt = AV_PIX_FMT_YUV420P;
-    // Rate control (bit_rate, rc_max_rate, gop_size) — общий код с изменением битрейта
     applyRateControl(static_cast<int64_t>(current_bitrate_kbps_.load()) * 1000);
-    // Настройки для реального времени
     codec_ctx_->flags |= AV_CODEC_FLAG_QSCALE;
-    AVDictionary* opts = nullptr;
-    av_dict_set(&opts, "deadline", "realtime", 0);
-    av_dict_set(&opts, "lag-in-frames", "0", 0); // Задержка (в кадрах). Чем больше задержка, тем лучше сжатие.
-    av_dict_set(&opts, "auto-alt-ref", "0", 0); // Отключает скрытый кадр. Рекомендуется только при lag-in=0.
-    av_dict_set(&opts, "cpu-used", "5", 0);
-    av_dict_set(&opts, "row-mt", "1", 0);
-    codec_ctx_->thread_count = 0; // авто
+    codec_ctx_->thread_count = 0;
 
-    if (avcodec_open2(codec_ctx_, codec, &opts) < 0) {
-        LOG_ERROR("Failed to open encoder");
-        av_dict_free(&opts);
-        avcodec_free_context(&codec_ctx_);
-        return false;
+    // Специфичные опции — только для тех кодеров, которые их понимают.
+    // Энкодер проигнорирует незнакомые ключи, но лучше не передавать лишнего.
+    AVDictionary* opts = nullptr;
+    if (type == StreamCodec::VP9) {
+        av_dict_set(&opts, "deadline", "realtime", 0);
+        av_dict_set(&opts, "lag-in-frames", "0", 0);
+        av_dict_set(&opts, "auto-alt-ref", "0", 0);
+        av_dict_set(&opts, "cpu-used", "5", 0);
+        av_dict_set(&opts, "row-mt", "1", 0);
+    } else if (strcmp(name, "libx264") == 0) {
+        // GPL-сборка для локальных тестов: быстрый preset и zero-latency
+        av_dict_set(&opts, "preset", "ultrafast", 0);
+        av_dict_set(&opts, "tune", "zerolatency", 0);
     }
+    // h264_v4l2m2m не принимает дополнительных опций — оставляем opts пустым.
+
+    int ret = avcodec_open2(codec_ctx_, codec, &opts);
     av_dict_free(&opts);
 
-    // Диагностика: сколько потоков реально выделил кодер.
-    // При thread_count=0 это значение выставляет сам libavcodec/libvpx.
+    if (ret < 0) {
+        LOG_WARN(std::string("Failed to open encoder '") + name + "', skipping");
+        codec_ctx_ = prev_ctx;      // откатываем — вдруг выше по стеку что-то использует
+        avcodec_free_context(&ctx);
+        return false;
+    }
+
+    // Успех: фиксируем выбор. prev_ctx уже закрыт вызывающим (при смене пресета).
+    if (prev_ctx && prev_ctx != ctx) avcodec_free_context(&prev_ctx);
+    stream_codec_ = type;
+    LOG_INFO("Encoder: " + std::string(name));
     LOG_INFO("Encoder thread_count=" + std::to_string(codec_ctx_->thread_count) +
              " (requested 0=auto)");
     return true;
+}
+
+bool Encoder::openCodec() {
+    // Если кодек уже выбран ранее — переоткрываем его же (например, при смене
+    // пресета). Не перебираем заново: выбор стабилен на всё время работы.
+    if (selected_encoder_name_) {
+        if (tryOpenEncoder(selected_encoder_name_, stream_codec_)) return true;
+        LOG_WARN("Failed to reopen previously selected encoder, re-running discovery");
+        selected_encoder_name_ = nullptr;
+    }
+
+    // Перебор кандидатов в порядке приоритета.
+    // libx264 — только при явной GPL-сборке (для локальных тестов).
+    // h264_v4l2m2m — LGPL, аппаратный H.264 (если есть на плате).
+    // libvpx-vp9 — LGPL, программный VP9, всегда доступен как fallback.
+    static const struct { const char* name; StreamCodec codec; } candidates[] = {
+#ifdef ENABLE_LIBX264
+        { "libx264",       StreamCodec::H264 },
+#endif
+        { "h264_v4l2m2m",  StreamCodec::H264 },
+        { "libvpx-vp9",    StreamCodec::VP9  },
+    };
+
+    for (auto& c : candidates) {
+        if (tryOpenEncoder(c.name, c.codec)) {
+            selected_encoder_name_ = c.name;
+            return true;
+        }
+    }
+
+    LOG_ERROR("No supported encoder available (tried libx264?, h264_v4l2m2m, libvpx-vp9)");
+    return false;
 }
 
 bool Encoder::start() {
