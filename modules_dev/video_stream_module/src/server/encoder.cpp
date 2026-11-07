@@ -45,6 +45,7 @@ void Encoder::applyRateControl(int64_t br) {
 
 bool Encoder::tryOpenEncoder(const char* name, StreamCodec type) {
     const AVCodec* codec = avcodec_find_encoder_by_name(name);
+    bool using_libx264;
     if (!codec) return false;
 
     AVCodecContext* ctx = avcodec_alloc_context3(codec);
@@ -72,10 +73,14 @@ bool Encoder::tryOpenEncoder(const char* name, StreamCodec type) {
         av_dict_set(&opts, "auto-alt-ref", "0", 0);
         av_dict_set(&opts, "cpu-used", "5", 0);
         av_dict_set(&opts, "row-mt", "1", 0);
+        using_libx264 = false;
     } else if (strcmp(name, "libx264") == 0) {
         // GPL-сборка для локальных тестов: быстрый preset и zero-latency
         av_dict_set(&opts, "preset", "ultrafast", 0);
         av_dict_set(&opts, "tune", "zerolatency", 0);
+        using_libx264 = true;
+    } else {
+        using_libx264 = false;
     }
     // h264_v4l2m2m не принимает дополнительных опций — оставляем opts пустым.
 
@@ -93,6 +98,13 @@ bool Encoder::tryOpenEncoder(const char* name, StreamCodec type) {
     if (prev_ctx && prev_ctx != ctx) avcodec_free_context(&prev_ctx);
     stream_codec_ = type;
     LOG_INFO("Encoder: " + std::string(name));
+    if (using_libx264) {
+        LOG_WARN("\n============================================================\n"
+    "  BUILD WITH GPL (libx264) ENABLED.\n"
+    "  Local testing only!\n"
+    "  Binaries built with this flag MUST NOT be distributed.\n"
+    "============================================================");
+    }
     LOG_INFO("Encoder thread_count=" + std::to_string(codec_ctx_->thread_count) +
              " (requested 0=auto)");
     return true;

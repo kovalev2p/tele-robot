@@ -13,14 +13,14 @@ sudo apt install libavcodec-dev libavformat-dev libavdevice-dev libavutil-dev li
 sudo apt install libavcodec-dev libavformat-dev libavdevice-dev libavutil-dev libswscale-dev libvpx-dev
 ```
 
-Комиляция:
+Комиляция и флаги:
 
 клиент + сервер
 ```bash
 cd video_stream_module
 mkdir -p build
 cd build
-cmake -DCMAKE_BUILD_TYPE=Release ..
+cmake -DCMAKE_BUILD_TYPE=Release -DENABLE_LIBX264=OFF ..
 make -j$(nproc)
 ```
 
@@ -29,7 +29,7 @@ make -j$(nproc)
 cd video_stream_module
 mkdir -p build
 cd build
-cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_CLIENT=OFF ..
+cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_CLIENT=OFF -DENABLE_LIBX264=OFF ..
 make -j$(nproc)
 ```
 
@@ -38,7 +38,7 @@ make -j$(nproc)
 cd video_stream_module
 mkdir -p build
 cd build
-cmake -DCMAKE_BUILD_TYPE=Release ..
+cmake -DCMAKE_BUILD_TYPE=Release -DENABLE_LIBX264=OFF ..
 make -j$(nproc) video_client
 ```
 
@@ -55,6 +55,14 @@ make -j$(nproc)
 ./video_server
 ./video_client
 ```
+
+Если что-то не так: `rm -rf build` и собрать заново.
+
+Флаг `ENABLE_LIBX264`:  
+```sh
+cmake -DCMAKE_BUILD_TYPE=Release -DENABLE_LIBX264=ON ..
+```
+При сборке с флагом `-DENABLE_LIBX264=ON` собирается версия для тестирования H264. Поскольку для неё используется GPL-библиотека libx264, бинарники, собранные с этим флагом **нельзя распространять** — они используются только для локального тестирования. При работе на Amlogic используйте версию без этого флага: она автоматически использует аппаратный кодек.
 
 Тестирование сетевых условий:
 ```bash

@@ -16,13 +16,12 @@ option(BUILD_CLIENT "Build video_client (requires SDL2)" ON)
 # в релизы, CI-артефакты, Docker-образы) — только локальные тесты.
 option(ENABLE_LIBX264 "Build with libx264 (GPL). LOCAL TESTING ONLY, do not distribute binaries!" OFF)
 if(ENABLE_LIBX264)
-    message(WARNING "============================================================")
-    message(WARNING "  BUILD WITH GPL (libx264) ENABLED.")
-    message(WARNING "  Local testing only!")
-    message(WARNING "  Binaries built with this flag MUST NOT be distributed.")
-    message(WARNING "============================================================")
+    message(WARNING "============================================================\n"
+    "  BUILD WITH GPL (libx264) ENABLED.\n"
+    "  Local testing only!\n"
+    "  Binaries built with this flag MUST NOT be distributed.\n"
+    "============================================================")
 endif()
-# TODO: добавить варнинг в код video_server
 
 # Находим FFmpeg компоненты
 find_package(PkgConfig REQUIRED)
