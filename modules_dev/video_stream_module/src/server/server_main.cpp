@@ -39,6 +39,11 @@ int main(int argc, char** argv) {
     ThreadSafeQueue<AVFrame*> raw_queue(10);
     ThreadSafeQueue<AVPacket*> encoded_queue(20);
 
+    // Освобождать элементы при выбросе из-за переполнения, иначе утечка
+    // AVFrame/AVPacket на каждый выброшенный указатель.
+    raw_queue.set_deleter([](AVFrame* f) { av_frame_free(&f); });
+    encoded_queue.set_deleter([](AVPacket* p) { av_packet_free(&p); });
+
     // Capture создаём и запускаем первым: он может подобрать другое разрешение,
     // если заданное не поддерживается камерой. Encoder должен быть создан
     // с фактическим разрешением — оно используется в sws_scale.

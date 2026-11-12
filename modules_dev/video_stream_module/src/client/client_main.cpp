@@ -35,6 +35,11 @@ int main(int argc, char** argv) {
     ThreadSafeQueue<AVPacket*> received_queue(20);
     ThreadSafeQueue<AVFrame*> decoded_queue(10);
 
+    // Освобождать элементы при выбросе из-за переполнения, иначе утечка
+    // AVPacket/AVFrame на каждый выброшенный указатель.
+    received_queue.set_deleter([](AVPacket* p) { av_packet_free(&p); });
+    decoded_queue.set_deleter([](AVFrame* f) { av_frame_free(&f); });
+
     Receiver receiver(port, received_queue);
     Decoder decoder(received_queue, decoded_queue);
     Renderer renderer(decoded_queue);
