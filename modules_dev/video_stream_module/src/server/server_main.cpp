@@ -31,6 +31,7 @@ int main(int argc, char** argv) {
     int fps = 30;
     int bitrate_kbps = 3000;  // 3 Мбит/с — середина диапазона FullHD (2200..5000)
     std::string dest_ip = "127.0.0.1";
+    // std::string dest_ip = "10.215.221.1";
     int dest_port = 12345;
     int stats_port = 12346;  // UDP-порт для приёма статистики от клиента
 

@@ -26,7 +26,9 @@ int main(int argc, char** argv) {
     int port = 12345;
     int width = 640;
     int height = 480;
-    std::string server_ip = "127.0.0.1"; // IP сервера для отправки статистики
+    // IP сервера для отправки статистики
+    // std::string server_ip = "10.215.221.129";
+    std::string server_ip = "127.0.0.1";
     int stats_port = 12346;              // UDP-порт статистики на сервере
 
     // Очереди
