@@ -17,8 +17,43 @@ Encoder::Encoder(int width, int height, int bitrate_kbps, int fps,
              "  Binaries built with this flag MUST NOT be distributed.\n"
              "============================================================");
 #endif
+
+    // Определяем минимальный по индексу (то есть самый качественный) пресет,
+    // который не требует апскейла относительно фактического разрешения камеры.
+    // Пресеты отсортированы от большего разрешения к меньшему, поэтому
+    // берём первый, чьи размеры не превышают входные. Если даже самый
+    // маленький пресет больше входного (не должно случаться на практике),
+    // оставляем последний.
+    min_preset_idx_for_input_ = (int)kPresets.size() - 1;
+    for (int i = 0; i < (int)kPresets.size(); ++i) {
+        if (kPresets[i].width <= input_width_ && kPresets[i].height <= input_height_) {
+            min_preset_idx_for_input_ = i;
+            break;
+        }
+    }
+    current_preset_idx_ = min_preset_idx_for_input_;
+    target_preset_idx_ = -1;
+
+    // Клампим стартовый битрейт в диапазон выбранного пресета, чтобы
+    // codec_ctx_ открывался с осмысленным значением (иначе, например,
+    // 3000 kbps для 720p-пресета — это вне допустимого диапазона).
+    if (bitrate_kbps < kPresets[min_preset_idx_for_input_].bitrate_kbps_min)
+        bitrate_kbps = kPresets[min_preset_idx_for_input_].bitrate_kbps_min;
+    if (bitrate_kbps > kPresets[min_preset_idx_for_input_].bitrate_kbps_max)
+        bitrate_kbps = kPresets[min_preset_idx_for_input_].bitrate_kbps_max;
+    bitrate_kbps_ = bitrate_kbps;
     current_bitrate_kbps_ = bitrate_kbps;
     target_bitrate_kbps_ = bitrate_kbps;
+
+    if (min_preset_idx_for_input_ > 0) {
+        LOG_INFO("Camera is " + std::to_string(input_width_) + "x" +
+                 std::to_string(input_height_) + ", skipping presets above index " +
+                 std::to_string(min_preset_idx_for_input_) + " (would upscale)");
+    }
+    LOG_INFO("Encoder starting preset " + std::to_string(min_preset_idx_for_input_) +
+             " (" + std::to_string(kPresets[min_preset_idx_for_input_].width) + "x" +
+             std::to_string(kPresets[min_preset_idx_for_input_].height) + "), bitrate " +
+             std::to_string(current_bitrate_kbps_.load()) + " kbps");
 }
 
 Encoder::~Encoder() {
@@ -167,7 +202,9 @@ void Encoder::set_bitrate_kbps(int kbps) {
 }
 
 void Encoder::set_preset(int idx) {
-    if (idx < 0) idx = 0;
+    // Клампим снизу минимальным индексом для текущего входного разрешения —
+    // переключение на пресет с большим разрешением привело бы к апскейлу.
+    if (idx < min_preset_idx_for_input_) idx = min_preset_idx_for_input_;
     if (idx >= (int)kPresets.size()) idx = (int)kPresets.size() - 1;
     if (idx == current_preset_idx_.load()) return;  // нечего менять
     target_preset_idx_ = idx;

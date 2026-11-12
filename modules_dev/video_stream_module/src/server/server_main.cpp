@@ -26,10 +26,10 @@ int main(int argc, char** argv) {
 
     // Параметры сервера
     std::string device = "/dev/video0";
-    int width = 1280;        // запрошенное разрешение (пресет 0)
-    int height = 720;
+    int width = 1920;         // запрошенное разрешение (FullHD, пресет 0)
+    int height = 1080;
     int fps = 30;
-    int bitrate_kbps = 1500; // 1.5 Мбит/с (в диапазоне пресета 0)
+    int bitrate_kbps = 3000;  // 3 Мбит/с — середина диапазона FullHD (2200..5000)
     std::string dest_ip = "127.0.0.1";
     int dest_port = 12345;
     int stats_port = 12346;  // UDP-порт для приёма статистики от клиента
@@ -88,11 +88,15 @@ int main(int argc, char** argv) {
     //   Упёрлись в нижнюю границу битрейта, потери > 2% держатся N итераций
     //     → переключаем пресет ниже, битрейт сбрасываем в верхнюю границу нового пресета
     //   Упёрлись в верхнюю границу битрейта, потерь нет M итераций
-    //     → переключаем пресет выше, битрейт сбрасываем в нижнюю границу нового пресета
+    //     → переключаем пресет выше (но не выше min_preset_index() — иначе апскейл),
+    //       битрейт сбрасываем в нижнюю границу нового пресета
     // Между сменами пресета — cooldown, чтобы не дёргать разрешение каждые 2 секунды.
 
     Preset preset = kPresets[encoder.current_preset_index()];
-    int current_kbps = bitrate_kbps;
+    // Берём реальный битрейт из энкодера, а не исходный аргумент:
+    // Encoder мог склампить его под фактический пресет (актуально, когда
+    // камера не поддерживает 1080p и стартовый пресет ниже FullHD).
+    int current_kbps = encoder.current_bitrate_kbps();
     auto last_adapt     = std::chrono::steady_clock::now();
     auto last_change    = std::chrono::steady_clock::now();
     auto last_loss_seen = std::chrono::steady_clock::now();
@@ -177,7 +181,8 @@ int main(int argc, char** argv) {
                 }
             } else if (at_ceiling_count >= PRESET_UP_ITERS) {
                 int new_idx = encoder.current_preset_index() - 1;
-                if (new_idx >= 0) {
+                // Не поднимаемся выше min_preset_index() — иначе получим апскейл.
+                if (new_idx >= encoder.min_preset_index()) {
                     LOG_INFO("Preset up: " + std::to_string(encoder.current_preset_index()) +
                              " -> " + std::to_string(new_idx) +
                              " (" + std::to_string(kPresets[new_idx].width) + "x" +
@@ -189,7 +194,7 @@ int main(int argc, char** argv) {
                     iters_since_preset_change = 0;
                     preset_switched = true;
                 } else {
-                    at_ceiling_count = 0;  // выше некуда
+                    at_ceiling_count = 0;  // выше некуда (апскейл не нужен)
                 }
             }
         }
