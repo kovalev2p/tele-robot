@@ -25,7 +25,7 @@ start() {
 
         # 2. temp
         temp=$(cat /sys/devices/virtual/thermal/thermal_zone0/temp)
-        echo "${temp:0:2}*C" > $dev_path/digits
+        echo "${temp:0:2}*C-COLON" > $dev_path/digits
         sleep 1
 
         # 3. "IP:  "
