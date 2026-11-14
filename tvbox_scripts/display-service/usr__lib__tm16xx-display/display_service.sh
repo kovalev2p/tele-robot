@@ -21,16 +21,16 @@ start() {
 
         # 1. clock
         echo "$(date +"%H%M")+COLON" > $dev_path/digits
-        sleep 0.5
+        sleep 1
 
         # 2. temp
         temp=$(cat /sys/devices/virtual/thermal/thermal_zone0/temp)
         echo "${temp:0:2}*C" > $dev_path/digits
-        sleep 0.5
+        sleep 1
 
         # 3. "IP:  "
         echo "1P+COLON" > $dev_path/digits
-        sleep 0.5
+        sleep 1
 
         # 4. IP
         if [[ -n "$ip" ]]; then
