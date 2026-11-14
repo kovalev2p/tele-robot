@@ -34,13 +34,16 @@ start() {
 
         # 4. IP
         if [[ -n "$ip" ]]; then
-            echo "$(echo $ip | cut -d'.' -f1)" > $dev_path/digits; sleep 1
-            echo "$(echo $ip | cut -d'.' -f2)" > $dev_path/digits; sleep 1
-            echo "$(echo $ip | cut -d'.' -f3)" > $dev_path/digits; sleep 1
-            echo "$(echo $ip | cut -d'.' -f4)" > $dev_path/digits; sleep 1
+            echo "$(echo $ip | cut -d'.' -f1)-COLON" > $dev_path/digits; sleep 1
+            echo "$(echo $ip | cut -d'.' -f2)-COLON" > $dev_path/digits; sleep 1
+            echo "$(echo $ip | cut -d'.' -f3)-COLON" > $dev_path/digits; sleep 1
+            echo "$(echo $ip | cut -d'.' -f4)-COLON" > $dev_path/digits; sleep 1
+
+			# empty with colon
+            echo "+COLON" > $dev_path/digits
+            sleep 0.5
         else
-            echo "----" > $dev_path/digits
-            sleep 4
+            echo "+COLON" > $dev_path/digits; sleep 1
         fi
     done
     echo '' > $dev_path/digits
