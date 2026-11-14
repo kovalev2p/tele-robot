@@ -1,0 +1,15 @@
+[Unit]
+Description=tm16xx segemented led display service
+After=local-fs.target
+DefaultDependencies=no
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+#Restart=always
+#RestartSec=1
+ExecStart=/usr/lib/tm16xx-display/display_service.sh start
+ExecStop=/usr/lib/tm16xx-display/display_service.sh stop
+
+#[Install]
+#WantedBy=basic.target

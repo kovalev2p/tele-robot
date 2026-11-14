@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="platform", DRIVER=="tm16xx", TAG+="systemd", ENV{SYSTEMD_WANTS}+="tm16xx-display.service"
