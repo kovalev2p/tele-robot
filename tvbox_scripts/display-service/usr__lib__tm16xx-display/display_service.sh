@@ -40,6 +40,7 @@ start() {
             echo "$(echo $ip | cut -d'.' -f4)-COLON" > $dev_path/digits; sleep 1
 
 			# empty with colon
+			echo "    " > $dev_path/digits
             echo "+COLON" > $dev_path/digits
             sleep 0.5
         else
