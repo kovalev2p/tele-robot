@@ -44,7 +44,9 @@ start() {
             echo "+COLON" > $dev_path/digits
             sleep 0.5
         else
-            echo "+COLON" > $dev_path/digits; sleep 1
+            echo "    " > $dev_path/digits
+            echo "+COLON" > $dev_path/digits;
+            sleep 1
         fi
     done
     echo '' > $dev_path/digits
