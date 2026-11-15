@@ -2,6 +2,7 @@
 #include "common/logger.hpp"
 #include <stdexcept>
 #include <cstring>
+#include <algorithm>
 
 Encoder::Encoder(int width, int height, int bitrate_kbps, int fps,
                  ThreadSafeQueue<AVFrame*>& input_queue,
@@ -31,28 +32,34 @@ Encoder::Encoder(int width, int height, int bitrate_kbps, int fps,
             break;
         }
     }
-    current_preset_idx_ = min_preset_idx_for_input_;
+
+    // Стартуем с 720p по умолчанию (kDefaultStartPresetIndex). Если камера
+    // ограничивает нас снизу (например, 640x480 → min_preset_idx_for_input_ = 2),
+    // старт будет с наивысшего доступного — max берёт большее из двух.
+    // При этом min_preset_index() остаётся camera-пределом: адаптация сможет
+    // потом поднять пресет вплоть до FullHD, если сеть и CPU позволят.
+    current_preset_idx_ = std::max(min_preset_idx_for_input_, kDefaultStartPresetIndex);
     target_preset_idx_ = -1;
 
-    // Клампим стартовый битрейт в диапазон выбранного пресета, чтобы
-    // codec_ctx_ открывался с осмысленным значением (иначе, например,
-    // 3000 kbps для 720p-пресета — это вне допустимого диапазона).
-    if (bitrate_kbps < kPresets[min_preset_idx_for_input_].bitrate_kbps_min)
-        bitrate_kbps = kPresets[min_preset_idx_for_input_].bitrate_kbps_min;
-    if (bitrate_kbps > kPresets[min_preset_idx_for_input_].bitrate_kbps_max)
-        bitrate_kbps = kPresets[min_preset_idx_for_input_].bitrate_kbps_max;
+    // Клампим стартовый битрейт в диапазон СТАРТОВОГО пресета (не минимального
+    // по индексу). Это важно: при камере 1080p и старте с 720p диапазон будет
+    // 550..2200, а не 2200..5000 (FullHD).
+    if (bitrate_kbps < kPresets[current_preset_idx_].bitrate_kbps_min)
+        bitrate_kbps = kPresets[current_preset_idx_].bitrate_kbps_min;
+    if (bitrate_kbps > kPresets[current_preset_idx_].bitrate_kbps_max)
+        bitrate_kbps = kPresets[current_preset_idx_].bitrate_kbps_max;
     bitrate_kbps_ = bitrate_kbps;
     current_bitrate_kbps_ = bitrate_kbps;
     target_bitrate_kbps_ = bitrate_kbps;
 
     if (min_preset_idx_for_input_ > 0) {
         LOG_INFO("Camera is " + std::to_string(input_width_) + "x" +
-                 std::to_string(input_height_) + ", skipping presets above index " +
+                 std::to_string(input_height_) + ", limiting presets to index >= " +
                  std::to_string(min_preset_idx_for_input_) + " (would upscale otherwise)");
     }
-    LOG_INFO("Encoder starting preset " + std::to_string(min_preset_idx_for_input_) +
-             " (" + std::to_string(kPresets[min_preset_idx_for_input_].width) + "x" +
-             std::to_string(kPresets[min_preset_idx_for_input_].height) + "), bitrate " +
+    LOG_INFO("Encoder starting preset " + std::to_string(current_preset_idx_) +
+             " (" + std::to_string(kPresets[current_preset_idx_].width) + "x" +
+             std::to_string(kPresets[current_preset_idx_].height) + "), bitrate " +
              std::to_string(current_bitrate_kbps_.load()) + " kbps");
 }
 
