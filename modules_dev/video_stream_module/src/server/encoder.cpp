@@ -48,7 +48,7 @@ Encoder::Encoder(int width, int height, int bitrate_kbps, int fps,
     if (min_preset_idx_for_input_ > 0) {
         LOG_INFO("Camera is " + std::to_string(input_width_) + "x" +
                  std::to_string(input_height_) + ", skipping presets above index " +
-                 std::to_string(min_preset_idx_for_input_) + " (would upscale)");
+                 std::to_string(min_preset_idx_for_input_) + " (would upscale otherwise)");
     }
     LOG_INFO("Encoder starting preset " + std::to_string(min_preset_idx_for_input_) +
              " (" + std::to_string(kPresets[min_preset_idx_for_input_].width) + "x" +
