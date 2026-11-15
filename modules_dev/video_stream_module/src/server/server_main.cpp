@@ -7,6 +7,8 @@
 #include <atomic>
 #include <iostream>
 #include <chrono>
+// #include <algorithm>
+#include <cmath>
 
 std::atomic<bool> g_running(true);
 
@@ -86,17 +88,23 @@ int main(int argc, char** argv) {
     LOG_INFO("Server started. Press Ctrl+C to stop.");
 
     // ---- Адаптация битрейта и пресета ----
-    // Логика битрейта (раз в 2 сек):
-    //   loss > 2%    → снижаем битрейт в 1.5 раза (не чаще раза в 2 сек)
-    //   0.5..2%      → мёртвая зона, ничего не делаем
-    //   loss < 0.5%  → если потерь нет уже 5 сек, повышаем на 10%
-    // Логика пресета:
-    //   Упёрлись в нижнюю границу битрейта, потери > 2% держатся N итераций
-    //     → переключаем пресет ниже, битрейт сбрасываем в верхнюю границу нового пресета
-    //   Упёрлись в верхнюю границу битрейта, потерь нет M итераций
-    //     → переключаем пресет выше (но не выше min_preset_index() — иначе апскейл),
-    //       битрейт сбрасываем в нижнюю границу нового пресета
-    // Между сменами пресета — cooldown, чтобы не дёргать разрешение каждые 2 секунды.
+    // Шаги эскалируются при подряд идущих изменениях в одну сторону:
+    //   1-й шаг вниз — -20% от текущего, далее -40%, -80%, до пола -90%
+    //   1-й шаг вверх — +10%, далее +20%, +40%, до потолка +50%
+    //   числа и потолки определяются формулами: `double frac = std::min(0.`…
+    // Гистерезис: между изменениями одного направления — минимум 2 сек,
+    // апстрим дополнительно ждёт 5 сек тишины после последних потерь.
+    // Мёртвая зона (0.5..2% потерь): счётчики эскалации затухают на 1,
+    // но не сбрасываются, чтобы не терять инерцию на коротких паузах.
+    // Смена направления сбрасывает счётчик встречного направления.
+    //
+    // Логика пресета: порог количества итераций до смены делится на
+    // 2^consecutive_preset_*, то есть первая смена — через BASE итераций,
+    // вторая — через BASE/2, третья и далее — через max(1..2, BASE/4).
+    // Смена пресета сбрасывает эскалацию шагов битрейта (параметры кодека
+    // другие, статистика потерь копится заново), но НЕ сбрасывает
+    // consecutive_preset_* — если продолжаем падать, следующая смена
+    // должна быть быстрее.
 
     Preset preset = kPresets[encoder.current_preset_index()];
     // Берём реальный битрейт из энкодера, а не исходный аргумент:
@@ -111,9 +119,26 @@ int main(int argc, char** argv) {
     int at_ceiling_count = 0; // итераций подряд: битрейт на верхней границе + нет потерь
     int iters_since_preset_change = 1000; // большое значение — cooldown неактивен на старте
 
-    constexpr int PRESET_DOWN_ITERS     = 5;  // ~10 сек вниз
-    constexpr int PRESET_UP_ITERS       = 8;  // ~16 сек вверх
-    constexpr int PRESET_COOLDOWN_ITERS = 5;  // ~10 сек после смены
+    // Счётчики эскалации шагов. Инкремент — при каждом фактическом изменении
+    // в соответствующую сторону; сброс — при смене направления.
+    int consecutive_down = 0;
+    int consecutive_up   = 0;
+    int consecutive_preset_down = 0;
+    int consecutive_preset_up   = 0;
+
+    // Экспоненциальный множитель шага: 2^n, ограничен max_exp.
+    auto esc = [](int n, int max_exp) {
+        if (n > max_exp) n = max_exp;
+        return 1 << n;
+    };
+
+    // Базовые пороги пресетов (до деления на esc). Прежние значения:
+    // PRESET_DOWN_ITERS = 5, PRESET_UP_ITERS = 8. После эскалации:
+    // первая смена — те же 5 и 8 итераций (обратная совместимость по
+    // ощущениям), вторая — 2 и 4, третья и далее — 1 и 2.
+    constexpr int PRESET_DOWN_ITERS_BASE = 5;
+    constexpr int PRESET_UP_ITERS_BASE   = 8;
+    constexpr int PRESET_COOLDOWN_ITERS  = 5;  // ~10 сек после смены
 
     LOG_INFO("Adaptation enabled: preset " + std::to_string(encoder.current_preset_index()) +
              " (" + std::to_string(preset.width) + "x" + std::to_string(preset.height) + "), " +
@@ -168,36 +193,48 @@ int main(int argc, char** argv) {
         }
 
         if (iters_since_preset_change >= PRESET_COOLDOWN_ITERS) {
-            if (at_floor_count >= PRESET_DOWN_ITERS) {
+            // Пороги делятся на 2^n: первая смена — через BASE, вторая — через
+            // BASE/2, третья и далее — через BASE/4 (с минимумами 1 и 2, чтобы
+            // не дёргать пресет каждую итерацию).
+            int thr_down = std::max(1, PRESET_DOWN_ITERS_BASE / esc(consecutive_preset_down, 2));
+            int thr_up   = std::max(2, PRESET_UP_ITERS_BASE   / esc(consecutive_preset_up,   2));
+
+            if (at_floor_count >= thr_down) {
                 int new_idx = encoder.current_preset_index() + 1;
                 if (new_idx < (int)kPresets.size()) {
                     LOG_INFO("Preset down: " + std::to_string(encoder.current_preset_index()) +
                              " -> " + std::to_string(new_idx) +
                              " (" + std::to_string(kPresets[new_idx].width) + "x" +
                              std::to_string(kPresets[new_idx].height) + ", loss " +
-                             std::to_string(static_cast<int>(loss_pct)) + "%)");
+                             std::to_string(static_cast<int>(loss_pct)) + "%, thr " +
+                             std::to_string(thr_down) + ")");
                     encoder.set_preset(new_idx);
                     current_kbps = kPresets[new_idx].bitrate_kbps_max;
                     at_floor_count = 0;
                     at_ceiling_count = 0;
                     iters_since_preset_change = 0;
+                    consecutive_preset_down++;
+                    consecutive_preset_up = 0;
                     preset_switched = true;
                 } else {
                     at_floor_count = 0;  // ниже некуда, сбрасываем счётчик
                 }
-            } else if (at_ceiling_count >= PRESET_UP_ITERS) {
+            } else if (at_ceiling_count >= thr_up) {
                 int new_idx = encoder.current_preset_index() - 1;
                 // Не поднимаемся выше min_preset_index() — иначе получим апскейл.
                 if (new_idx >= encoder.min_preset_index()) {
                     LOG_INFO("Preset up: " + std::to_string(encoder.current_preset_index()) +
                              " -> " + std::to_string(new_idx) +
                              " (" + std::to_string(kPresets[new_idx].width) + "x" +
-                             std::to_string(kPresets[new_idx].height) + ")");
+                             std::to_string(kPresets[new_idx].height) + ", thr " +
+                             std::to_string(thr_up) + ")");
                     encoder.set_preset(new_idx);
                     current_kbps = kPresets[new_idx].bitrate_kbps_min;
                     at_floor_count = 0;
                     at_ceiling_count = 0;
                     iters_since_preset_change = 0;
+                    consecutive_preset_up++;
+                    consecutive_preset_down = 0;
                     preset_switched = true;
                 } else {
                     at_ceiling_count = 0;  // выше некуда (апскейл не нужен)
@@ -205,37 +242,63 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (preset_switched) continue;  // не трогаем битрейт на этой итерации
+        if (preset_switched) {
+            // Параметры кодека изменились — эскалация шагов битрейта
+            // начинается заново. Счётчики пресетов не трогаем: если
+            // продолжаем падать/расти, следующая смена должна быть быстрее.
+            consecutive_down = 0;
+            consecutive_up = 0;
+            continue;  // не трогаем битрейт на этой итерации
+        }
 
         // --- Адаптация битрейта внутри пресета ---
         if (loss_pct > 2.0) {
+            consecutive_up = 0;
             last_loss_seen = now;
             if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_change).count() < 2000) continue;
-            int new_kbps = current_kbps * 2 / 3;
+            
+            // формула биекции. Пояснение рядом с "Шаги эскалируются при подряд"
+            int step = esc(consecutive_down, 3);            // 1,2,4,8
+            double frac = std::min(0.9, 0.20 * step);       // 0.20,0.40,0.80,0.90
+            int new_kbps = static_cast<int>(current_kbps * (1.0 - frac));
             if (new_kbps < preset.bitrate_kbps_min) new_kbps = preset.bitrate_kbps_min;
+
             if (new_kbps != current_kbps) {
                 LOG_INFO("Bitrate down: " + std::to_string(current_kbps) + " -> " +
                          std::to_string(new_kbps) + " kbps (loss " +
-                         std::to_string(static_cast<int>(loss_pct)) + "%)");
+                         std::to_string(static_cast<int>(loss_pct)) + "%, step x" +
+                         std::to_string(step) + ")");
                 encoder.set_bitrate_kbps(new_kbps);
                 current_kbps = new_kbps;
                 last_change = now;
+                consecutive_down++;
             }
         } else if (loss_pct > 0.5) {
-            // Мёртвая зона: ничего не меняем, но фиксируем наличие потерь
+            // Мёртвая зона: мягкое затухание счётчиков, чтобы не терять инерцию
+            // при кратковременной стабилизации, но и не держать её вечно.
+            if (consecutive_down > 0) consecutive_down--;
+            if (consecutive_up > 0) consecutive_up--;
             last_loss_seen = now;
         } else {
+            consecutive_down = 0;
             // Потерь почти нет: если давно тишина — повышаем
             if (std::chrono::duration_cast<std::chrono::seconds>(now - last_loss_seen).count() >= 5 &&
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - last_change).count() >= 2000) {
-                int new_kbps = current_kbps * 11 / 10;
+                
+                // формула биекции. Пояснение рядом с "Шаги эскалируются при подряд"
+                int step = esc(consecutive_up, 3);          // 1,2,4,8
+                double frac = std::min(0.5, 0.10 * step);   // 0.10,0.20,0.40,0.50
+                int new_kbps = static_cast<int>(current_kbps * (1.0 + frac));
                 if (new_kbps > preset.bitrate_kbps_max) new_kbps = preset.bitrate_kbps_max;
+
                 if (new_kbps != current_kbps) {
                     LOG_INFO("Bitrate up: " + std::to_string(current_kbps) + " -> " +
-                             std::to_string(new_kbps) + " kbps");
+                             std::to_string(new_kbps) + " kbps, step x" +
+                             std::to_string(step));
                     encoder.set_bitrate_kbps(new_kbps);
                     current_kbps = new_kbps;
                     last_change = now;
+                    consecutive_up++;
                 }
             }
         }
