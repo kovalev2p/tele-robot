@@ -64,6 +64,8 @@ include_directories(include)
 add_executable(video_server
     src/common/logger.cpp
     src/common/protocol.cpp
+    src/config/Parser.cpp
+    src/config/config_loader.cpp
     src/server/capture.cpp
     src/server/encoder.cpp
     src/server/sender.cpp
@@ -84,6 +86,8 @@ if(BUILD_CLIENT)
     add_executable(video_client
         src/common/logger.cpp
         src/common/protocol.cpp
+        src/config/Parser.cpp
+        src/config/config_loader.cpp
         src/client/receiver.cpp
         src/client/decoder.cpp
         src/client/renderer.cpp

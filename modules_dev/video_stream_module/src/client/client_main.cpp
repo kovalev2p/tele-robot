@@ -3,6 +3,7 @@
 #include "client/decoder.hpp"
 #include "client/renderer.hpp"
 #include "client/stats_sender.hpp"
+#include "config/config_loader.hpp"
 #include <signal.h>
 #include <atomic>
 #include <iostream>
@@ -23,13 +24,13 @@ int main(int argc, char** argv) {
     Logger::instance().setLevel(LOG_LEVEL);
     Logger::instance().setFile("client.log");
 
-    int port = 12345;
-    int width = 640;
-    int height = 480;
-    // IP сервера для отправки статистики
-    // std::string server_ip = "10.215.221.129";
-    std::string server_ip = "127.0.0.1";
-    int stats_port = 12346;              // UDP-порт статистики на сервере
+    ClientConfig cfg;
+    try {
+        cfg = load_client_config("client.conf");
+    } catch (const std::exception& e) {
+        LOG_ERROR("Failed to load config: " + std::string(e.what()));
+        return 1;
+    }
 
     // Очереди
     ThreadSafeQueue<AVPacket*> received_queue(20);
@@ -40,10 +41,10 @@ int main(int argc, char** argv) {
     received_queue.set_deleter([](AVPacket* p) { av_packet_free(&p); });
     decoded_queue.set_deleter([](AVFrame* f) { av_frame_free(&f); });
 
-    Receiver receiver(port, received_queue);
+    Receiver receiver(cfg.client_video_port, received_queue);
     Decoder decoder(received_queue, decoded_queue);
     Renderer renderer(decoded_queue);
-    StatsSender stats_sender(server_ip, stats_port, receiver);
+    StatsSender stats_sender(cfg.server_ip, cfg.server_stats_port, receiver);
 
     if (!receiver.start()) {
         LOG_ERROR("Failed to start receiver");
@@ -53,7 +54,7 @@ int main(int argc, char** argv) {
         LOG_ERROR("Failed to start decoder");
         return 1;
     }
-    if (!renderer.start(width, height, "Video Client")) {
+    if (!renderer.start(cfg.window_width, cfg.window_height, "Video Client")) {
         LOG_ERROR("Failed to start renderer");
         return 1;
     }

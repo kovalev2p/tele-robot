@@ -3,11 +3,12 @@
 #include "server/encoder.hpp"
 #include "server/sender.hpp"
 #include "server/stats_receiver.hpp"
+#include "config/config_loader.hpp"
 #include <signal.h>
 #include <atomic>
 #include <iostream>
 #include <chrono>
-// #include <algorithm>
+#include <algorithm>
 #include <cmath>
 
 std::atomic<bool> g_running(true);
@@ -26,16 +27,25 @@ int main(int argc, char** argv) {
     Logger::instance().setLevel(LOG_LEVEL);
     Logger::instance().setFile("server.log");
 
-    // Параметры сервера
-    std::string device = "/dev/video0";
-    int width = 1920;         // запрошенное разрешение (FullHD, пресет 0)
-    int height = 1080;
-    int fps = 30;
-    int bitrate_kbps = 3000;  // 3 Мбит/с — середина диапазона FullHD (2200..5000)
-    std::string dest_ip = "127.0.0.1";
-    // std::string dest_ip = "10.215.221.1";
-    int dest_port = 12345;
-    int stats_port = 12346;  // UDP-порт для приёма статистики от клиента
+    ServerConfig cfg;
+    try {
+        cfg = load_server_config("server.conf");
+    } catch (const std::exception& e) {
+        LOG_ERROR("Failed to load config: " + std::string(e.what()));
+        return 1;
+    }
+
+    // Камера всегда открывается на максимальном разрешении (kPresets[0]),
+    // а кодирование потом регулируется пресетами.
+    int req_width = kPresets[0].width;
+    int req_height = kPresets[0].height;
+
+    int start_preset = cfg.start_preset_index;
+    if (start_preset < 0 || start_preset >= (int)kPresets.size()) {
+        LOG_WARN("Invalid START_PRESET_INDEX " + std::to_string(start_preset) + ", using 1 (720p)");
+        start_preset = 1;
+    }
+    int start_bitrate = kPresets[start_preset].bitrate_kbps_max;
 
     // Очереди
     ThreadSafeQueue<AVFrame*> raw_queue(10);
@@ -49,7 +59,7 @@ int main(int argc, char** argv) {
     // Capture создаём и запускаем первым: он может подобрать другое разрешение,
     // если заданное не поддерживается камерой. Encoder должен быть создан
     // с фактическим разрешением — оно используется в sws_scale.
-    Capture capture(device, width, height, fps, raw_queue);
+    Capture capture(cfg.device, req_width, req_height, cfg.camera_fps, raw_queue);
     if (!capture.start()) {
         LOG_ERROR("Failed to start capture");
         return 1;
@@ -57,14 +67,14 @@ int main(int argc, char** argv) {
 
     int actual_w = capture.width();
     int actual_h = capture.height();
-    if (actual_w != width || actual_h != height) {
+    if (actual_w != req_width || actual_h != req_height) {
         LOG_INFO("Camera resolution differs from requested: using " +
                  std::to_string(actual_w) + "x" + std::to_string(actual_h));
     }
 
-    Encoder encoder(actual_w, actual_h, bitrate_kbps, fps, raw_queue, encoded_queue);
-    Sender sender(dest_ip, dest_port, encoded_queue);
-    StatsReceiver stats_receiver(stats_port);
+    Encoder encoder(actual_w, actual_h, start_bitrate, cfg.camera_fps, start_preset, raw_queue, encoded_queue);
+    Sender sender(cfg.client_ip, cfg.client_video_port, encoded_queue);
+    StatsReceiver stats_receiver(cfg.server_stats_port);
 
     if (!encoder.start()) {
         LOG_ERROR("Failed to start encoder");

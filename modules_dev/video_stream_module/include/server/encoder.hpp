@@ -42,7 +42,7 @@ constexpr int kDefaultStartPresetIndex = 1;
 
 class Encoder {
 public:
-    Encoder(int width, int height, int bitrate_kbps, int fps,
+    Encoder(int width, int height, int bitrate_kbps, int fps, int start_preset_idx,
             ThreadSafeQueue<AVFrame*>& input_queue,
             ThreadSafeQueue<AVPacket*>& output_queue);
     ~Encoder();

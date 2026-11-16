@@ -4,7 +4,7 @@
 #include <cstring>
 #include <algorithm>
 
-Encoder::Encoder(int width, int height, int bitrate_kbps, int fps,
+Encoder::Encoder(int width, int height, int bitrate_kbps, int fps, int start_preset_idx,
                  ThreadSafeQueue<AVFrame*>& input_queue,
                  ThreadSafeQueue<AVPacket*>& output_queue)
     : input_width_(width), input_height_(height),
@@ -33,12 +33,12 @@ Encoder::Encoder(int width, int height, int bitrate_kbps, int fps,
         }
     }
 
-    // Стартуем с 720p по умолчанию (kDefaultStartPresetIndex). Если камера
-    // ограничивает нас снизу (например, 640x480 → min_preset_idx_for_input_ = 2),
+    // Стартуем с переданного пресета (обычно 720p, kDefaultStartPresetIndex).
+    // Если камера ограничивает нас снизу (например, 640x480 → min_preset_idx_for_input_ = 2),
     // старт будет с наивысшего доступного — max берёт большее из двух.
     // При этом min_preset_index() остаётся camera-пределом: адаптация сможет
     // потом поднять пресет вплоть до FullHD, если сеть и CPU позволят.
-    current_preset_idx_ = std::max(min_preset_idx_for_input_, kDefaultStartPresetIndex);
+    current_preset_idx_ = std::max(min_preset_idx_for_input_, start_preset_idx);
     target_preset_idx_ = -1;
 
     // Клампим стартовый битрейт в диапазон СТАРТОВОГО пресета (не минимального

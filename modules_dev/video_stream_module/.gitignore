@@ -1,2 +1,5 @@
 /build/
 *.log
+server.conf
+client.conf
+*.conf
