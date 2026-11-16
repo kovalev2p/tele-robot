@@ -91,3 +91,5 @@ ffmpeg -encoders 2>/dev/null | grep vp9
 
 Ожидаемая строка: `V....D libvpx-vp9 libvpx VP9 (codec vp9)`.  
 При запуске сервера без кодека выведется `VP9 encoder not found`.
+
+Информация о заимствованных программах и их авторских правах доступна в [[NOTICE.md]].
