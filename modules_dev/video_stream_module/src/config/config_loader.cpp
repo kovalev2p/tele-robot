@@ -14,7 +14,7 @@ namespace {
         out << "CLIENT_IP 127.0.0.1\n";
         out << "CLIENT_VIDEO_PORT 12345\n";
         out << "SERVER_STATS_PORT 12346\n";
-        LOG_INFO("Created default server config: " + path);
+        LOG_WARN("Created default server config: " + path);
     }
 
     void create_default_client_config(const std::string& path) {
@@ -24,7 +24,7 @@ namespace {
         out << "CLIENT_VIDEO_PORT 12345\n";
         out << "WINDOW_WIDTH 640\n";
         out << "WINDOW_HEIGHT 480\n";
-        LOG_INFO("Created default client config: " + path);
+        LOG_WARN("Created default client config: " + path);
     }
 }
 
