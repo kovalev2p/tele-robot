@@ -16,8 +16,7 @@ extern "C" {
 // с именем recording_YYYYMMDD_HHMMSS.mkv, stop() пишет trailer и закрывает.
 class Recorder {
 public:
-    Recorder(const std::string& dir_path, StreamCodec codec,
-             int width, int height, int fps, int bitrate_kbps,
+    Recorder(const std::string& dir_path, AVCodecContext* encoder_ctx,
              ThreadSafeQueue<AVPacket*>& input_queue);
     ~Recorder();
 
@@ -42,8 +41,7 @@ private:
     std::string resolveAndCreateDir();
 
     std::string dir_path_;
-    StreamCodec codec_;
-    int width_, height_, fps_, bitrate_kbps_;
+    AVCodecContext* encoder_ctx_;
     ThreadSafeQueue<AVPacket*>& in_queue_;
 
     std::atomic<bool> running_{false};

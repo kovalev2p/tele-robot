@@ -72,6 +72,10 @@ public:
     // Используется Sender'ом для заполнения codec в заголовке фрагмента.
     StreamCodec stream_codec() const { return stream_codec_; }
 
+    // Внутренний контекст кодека. Используется Recorder'ом для копирования
+    // параметров кодека через avcodec_parameters_from_context().
+    AVCodecContext* codec_context() const { return codec_ctx_; }
+
     // Установка целевого пресета. Применяется потоком энкодера между кадрами:
     // кодек пересоздаётся с новым разрешением, следующий кадр форсируется
     // как keyframe, битрейт сбрасывается в границу нового пресета.

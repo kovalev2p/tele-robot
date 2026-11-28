@@ -242,14 +242,8 @@ int main(int argc, char** argv) {
                     *record_raw_queue, *record_encoded_queue);
 
                 if (record_encoder->start()) {
-                    StreamCodec rec_codec = record_encoder->stream_codec();
-                    int rec_w = kPresets[record_encoder->current_preset_index()].width;
-                    int rec_h = kPresets[record_encoder->current_preset_index()].height;
-                    int rec_br = kPresets[record_encoder->current_preset_index()].bitrate_kbps_max;
-
                     recorder = std::make_unique<Recorder>(
-                        cfg.record_path, rec_codec, rec_w, rec_h,
-                        cfg.camera_fps, rec_br, *record_encoded_queue);
+                        cfg.record_path, record_encoder->codec_context(), *record_encoded_queue);
 
                     if (recorder->start()) {
                         is_recording = true;
@@ -279,8 +273,8 @@ int main(int argc, char** argv) {
 
                 if (low_loss_streak >= 3) {
                     // Остановка записи: сначала Recorder (trailer), потом Encoder #2
-                    LOG_INFO("Recording stopped: " + std::to_string(low_loss_streak) +
-                             " consecutive intervals with loss < 50%");
+                    LOG_INFO("Recording stopped: " + recorder->file_path() +
+                             ", " + std::to_string(low_loss_streak) + " consecutive intervals with loss < 50%");
                     recorder->stop();
                     recorder->join();
                     record_encoder->stop();

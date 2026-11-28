@@ -7,11 +7,9 @@
 #include <unistd.h>
 #include <cstring>
 
-Recorder::Recorder(const std::string& dir_path, StreamCodec codec,
-                   int width, int height, int fps, int bitrate_kbps,
+Recorder::Recorder(const std::string& dir_path, AVCodecContext* encoder_ctx,
                    ThreadSafeQueue<AVPacket*>& input_queue)
-    : dir_path_(dir_path), codec_(codec),
-      width_(width), height_(height), fps_(fps), bitrate_kbps_(bitrate_kbps),
+    : dir_path_(dir_path), encoder_ctx_(encoder_ctx),
       in_queue_(input_queue) {}
 
 Recorder::~Recorder() {
@@ -100,30 +98,21 @@ bool Recorder::start() {
         return false;
     }
 
-    // Заполняем параметры кодека вручную (без AVCodecContext)
-    AVCodecParameters* codecpar = video_stream_->codecpar;
-    codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
-    codecpar->width = width_;
-    codecpar->height = height_;
-    codecpar->bit_rate = static_cast<int64_t>(bitrate_kbps_) * 1000;
-
-    switch (codec_) {
-        case StreamCodec::VP9:
-            codecpar->codec_id = AV_CODEC_ID_VP9;
-            break;
-        case StreamCodec::H264:
-            codecpar->codec_id = AV_CODEC_ID_H264;
-            break;
-        default:
-            LOG_ERROR("Recorder: unsupported codec " + std::to_string((int)codec_));
-            avio_closep(&fmt_ctx_->pb);
-            avformat_free_context(fmt_ctx_);
-            fmt_ctx_ = nullptr;
-            return false;
+    // Копируем параметры кодека из AVCodecContext — это включает все необходимые
+    // поля (width, height, pix_fmt, codec_id, extradata, time_base и др.),
+    // которые нужны для корректной записи заголовка MKV.
+    ret = avcodec_parameters_from_context(video_stream_->codecpar, encoder_ctx_);
+    if (ret < 0) {
+        LOG_ERROR("Recorder: avcodec_parameters_from_context failed");
+        avio_closep(&fmt_ctx_->pb);
+        avformat_free_context(fmt_ctx_);
+        fmt_ctx_ = nullptr;
+        return false;
     }
 
-    video_stream_->time_base = av_make_q(1, fps_);
-    video_stream_->avg_frame_rate = av_make_q(fps_, 1);
+    // Устанавливаем time_base потока как 1/fps для корректных временных меток
+    video_stream_->time_base = encoder_ctx_->time_base;
+    video_stream_->avg_frame_rate = encoder_ctx_->framerate;
 
     // Пишем заголовок
     ret = avformat_write_header(fmt_ctx_, nullptr);
