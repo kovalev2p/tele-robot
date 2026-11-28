@@ -7,10 +7,12 @@
 Encoder::Encoder(int width, int height, int bitrate_kbps, int fps, int start_preset_idx,
                  int min_preset_idx_from_config,
                  ThreadSafeQueue<AVFrame*>& input_queue,
-                 ThreadSafeQueue<AVPacket*>& output_queue)
+                 ThreadSafeQueue<AVPacket*>& output_queue,
+                 bool force_global_header)
     : input_width_(width), input_height_(height),
       width_(width), height_(height), bitrate_kbps_(bitrate_kbps), fps_(fps),
       min_preset_idx_from_config_(min_preset_idx_from_config),
+      force_global_header_(force_global_header),
       in_queue_(input_queue), out_queue_(output_queue), running_(false) 
 {
 #ifdef ENABLE_LIBX264
@@ -119,6 +121,9 @@ bool Encoder::tryOpenEncoder(const char* name, StreamCodec type) {
     codec_ctx_->pix_fmt = AV_PIX_FMT_YUV420P;
     applyRateControl(static_cast<int64_t>(current_bitrate_kbps_.load()) * 1000);
     codec_ctx_->flags |= AV_CODEC_FLAG_QSCALE;
+    if (force_global_header_) {
+        codec_ctx_->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    }
     codec_ctx_->thread_count = 0;
 
     // Специфичные опции — только для тех кодеров, которые их понимают.

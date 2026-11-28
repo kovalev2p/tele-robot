@@ -69,6 +69,7 @@ add_executable(video_server
     src/server/capture.cpp
     src/server/encoder.cpp
     src/server/sender.cpp
+    src/server/recorder.cpp
     src/server/stats_receiver.cpp
     src/server/server_main.cpp
 )

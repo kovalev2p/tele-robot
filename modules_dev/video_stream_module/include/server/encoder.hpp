@@ -46,7 +46,8 @@ public:
     Encoder(int width, int height, int bitrate_kbps, int fps, int start_preset_idx,
             int min_preset_idx_from_config,
             ThreadSafeQueue<AVFrame*>& input_queue,
-            ThreadSafeQueue<AVPacket*>& output_queue);
+            ThreadSafeQueue<AVPacket*>& output_queue,
+            bool force_global_header = false);
     ~Encoder();
 
     bool start();
@@ -71,6 +72,10 @@ public:
     // открытии кодека (см. openCodec()) и не меняется в течение жизни объекта.
     // Используется Sender'ом для заполнения codec в заголовке фрагмента.
     StreamCodec stream_codec() const { return stream_codec_; }
+
+    // Внутренний контекст кодека. Используется Recorder'ом для копирования
+    // параметров кодека через avcodec_parameters_from_context().
+    AVCodecContext* codec_context() const { return codec_ctx_; }
 
     // Установка целевого пресета. Применяется потоком энкодера между кадрами:
     // кодек пересоздаётся с новым разрешением, следующий кадр форсируется
@@ -140,4 +145,5 @@ private:
     // Выше этого индекса (то есть с лучшим качеством) адаптация не поднимается,
     // даже если камера и сеть позволяют. 0 = без ограничений (FullHD).
     int min_preset_idx_from_config_ = 0;
+    bool force_global_header_ = false;
 };

@@ -33,6 +33,9 @@ constexpr bool ENABLE_DEBUG_LOG_KEYFRAME_CONGESTION = false;
 // отчётов статистики). Одна строка на компонент раз в 2 секунды.
 constexpr bool ENABLE_DEBUG_LOG_PERIODIC_STATS = false;
 
+// расширенная информация о записи видео в файл
+constexpr bool ENABLE_DEBUG_LOG_RECORDER = false;
+
 std::string to_timestamp_ms(std::chrono::system_clock::time_point tp);
 
 

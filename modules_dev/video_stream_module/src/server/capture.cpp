@@ -6,9 +6,10 @@
 #include <chrono>
 
 Capture::Capture(const std::string& device, int width, int height, int fps,
-                 ThreadSafeQueue<AVFrame*>& output_queue)
+                 ThreadSafeQueue<AVFrame*>& output_queue,
+                 ThreadSafeQueue<AVFrame*>* record_queue)
     : device_(device), width_(width), height_(height), fps_(fps),
-      out_queue_(output_queue), running_(false) {
+      out_queue_(output_queue), record_queue_(record_queue), running_(false) {
     avdevice_register_all();
 }
 
@@ -240,6 +241,16 @@ void Capture::run() {
                 AVFrame* out_frame = av_frame_alloc();
                 av_frame_ref(out_frame, frame);
                 out_queue_.push(out_frame);
+
+                // Клонирование для записи: если record_queue_ задан,
+                // создаём вторую ссылку на те же данные (shallow copy, refcount).
+                // Оба потребителя (стрим и запись) читают одни и те же данные.
+                if (record_queue_) {
+                    AVFrame* record_frame = av_frame_alloc();
+                    av_frame_ref(record_frame, frame);
+                    record_queue_->push(record_frame);
+                }
+
                 capture_frame_counter_++;
                 if (ENABLE_DEBUG_LOG_PIPELINE_FRAMES) {
                     LOG_DEBUG("Raw frame " + std::to_string(capture_frame_counter_) + " captured");

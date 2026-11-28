@@ -2,6 +2,7 @@
 #include "server/capture.hpp"
 #include "server/encoder.hpp"
 #include "server/sender.hpp"
+#include "server/recorder.hpp"
 #include "server/stats_receiver.hpp"
 #include "config/config_loader.hpp"
 #include <signal.h>
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 std::atomic<bool> g_running(true);
 
@@ -50,21 +52,45 @@ int main(int argc, char** argv) {
         LOG_WARN("Invalid MIN_PRESET_INDEX " + std::to_string(min_preset) + ", using 0 (1080p)");
         min_preset = 0;
     }
+
+    // Валидация пресета для записи
+    int record_preset = cfg.record_preset_index;
+    bool record_enabled = !cfg.record_path.empty();
+    if (record_enabled) {
+        if (record_preset < 0 || record_preset >= (int)kPresets.size()) {
+            LOG_WARN("Invalid RECORD_PRESET_INDEX " + std::to_string(record_preset) + ", using 1 (720p)");
+            record_preset = 1;
+        }
+    }
+
     int start_bitrate = kPresets[start_preset].bitrate_kbps_max;
 
     // Очереди
     ThreadSafeQueue<AVFrame*> raw_queue(10);
     ThreadSafeQueue<AVPacket*> encoded_queue(20);
+    // Очереди для записи: создаём всегда, если фича включена.
+    // Когда Recorder не активен, очереди переполняются и deleter дропает элементы.
+    std::unique_ptr<ThreadSafeQueue<AVFrame*>> record_raw_queue;
+    std::unique_ptr<ThreadSafeQueue<AVPacket*>> record_encoded_queue;
+    if (record_enabled) {
+        record_raw_queue = std::make_unique<ThreadSafeQueue<AVFrame*>>(10);
+        record_encoded_queue = std::make_unique<ThreadSafeQueue<AVPacket*>>(20);
+    }
 
     // Освобождать элементы при выбросе из-за переполнения, иначе утечка
     // AVFrame/AVPacket на каждый выброшенный указатель.
     raw_queue.set_deleter([](AVFrame* f) { av_frame_free(&f); });
     encoded_queue.set_deleter([](AVPacket* p) { av_packet_free(&p); });
+    if (record_enabled) {
+        record_raw_queue->set_deleter([](AVFrame* f) { av_frame_free(&f); });
+        record_encoded_queue->set_deleter([](AVPacket* p) { av_packet_free(&p); });
+    }
 
     // Capture создаём и запускаем первым: он может подобрать другое разрешение,
     // если заданное не поддерживается камерой. Encoder должен быть создан
     // с фактическим разрешением — оно используется в sws_scale.
-    Capture capture(cfg.device, req_width, req_height, cfg.camera_fps, raw_queue);
+    Capture capture(cfg.device, req_width, req_height, cfg.camera_fps, raw_queue,
+                    record_enabled ? record_raw_queue.get() : nullptr);
     if (!capture.start()) {
         LOG_ERROR("Failed to start capture");
         return 1;
@@ -102,6 +128,12 @@ int main(int argc, char** argv) {
     }
 
     LOG_INFO("Server started. Press Ctrl+C to stop.");
+    if (record_enabled) {
+        LOG_INFO("Recording enabled: path=" + cfg.record_path +
+                 ", preset=" + std::to_string(record_preset) +
+                 " (" + std::to_string(kPresets[record_preset].width) + "x" +
+                 std::to_string(kPresets[record_preset].height) + ")");
+    }
 
     // ---- Адаптация битрейта и пресета ----
     // Шаги эскалируются при подряд идущих изменениях в одну сторону:
@@ -162,6 +194,15 @@ int main(int argc, char** argv) {
              std::to_string(preset.bitrate_kbps_max) + " kbps, current " +
              std::to_string(current_kbps));
 
+    // ---- Запись видео ----
+    // Encoder #2 и Recorder создаются динамически при старте записи.
+    // Когда запись не активна — record_raw_queue переполняется и deleter дропает
+    // AVFrame'ы (минимальный оверхед).
+    std::unique_ptr<Encoder> record_encoder;
+    std::unique_ptr<Recorder> recorder;
+    bool is_recording = false;
+    int low_loss_streak = 0;
+
     while (g_running) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
@@ -188,6 +229,65 @@ int main(int argc, char** argv) {
             }
         } else {
             loss_pct = 100.0 * lost / total;
+        }
+
+        // --- Логика активации записи ---
+        if (record_enabled) {
+            if (!is_recording && loss_pct > 90.0) {
+                // Старт записи: создаём Encoder #2 и Recorder
+                int record_bitrate = kPresets[record_preset].bitrate_kbps_max;
+                record_encoder = std::make_unique<Encoder>(
+                    actual_w, actual_h, record_bitrate, cfg.camera_fps,
+                    record_preset, record_preset,  // min_preset = record_preset (фиксированный)
+                    *record_raw_queue, *record_encoded_queue,
+                    true); // force_global_header = true для записи в MKV
+
+                if (record_encoder->start()) {
+                    recorder = std::make_unique<Recorder>(
+                        cfg.record_path, record_encoder->codec_context(), *record_encoded_queue);
+
+                    if (recorder->start()) {
+                        is_recording = true;
+                        low_loss_streak = 0;
+                        LOG_INFO("Recording started: " + recorder->file_path() +
+                            " (" + std::to_string(kPresets[record_encoder->current_preset_index()].width) + "x" +
+                            std::to_string(kPresets[record_encoder->current_preset_index()].height) + ")" +
+                            ", loss=" + std::to_string(static_cast<int>(loss_pct)) + "%");
+                    } else {
+                        LOG_ERROR("Failed to start recorder, disabling recording");
+                        record_enabled = false;
+                        record_encoder->stop();
+                        record_encoder->join();
+                        record_encoder.reset();
+                    }
+                } else {
+                    LOG_ERROR("Failed to start record encoder, disabling recording");
+                    record_enabled = false;
+                    record_encoder.reset();
+                }
+            }
+
+            if (is_recording) {
+                if (loss_pct < 50.0) {
+                    low_loss_streak++;
+                } else {
+                    low_loss_streak = 0;
+                }
+
+                if (low_loss_streak >= 3) {
+                    // Остановка записи: сначала Recorder (trailer), потом Encoder #2
+                    LOG_INFO("Recording stopped: " + recorder->file_path() +
+                             ", " + std::to_string(low_loss_streak) + " consecutive intervals with loss < 50%");
+                    recorder->stop();
+                    recorder->join();
+                    record_encoder->stop();
+                    record_encoder->join();
+                    recorder.reset();
+                    record_encoder.reset();
+                    is_recording = false;
+                    low_loss_streak = 0;
+                }
+            }
         }
 
         // Обновляем локальную копию пресета — encoder мог применить смену
@@ -322,6 +422,18 @@ int main(int argc, char** argv) {
     }
 
     LOG_INFO("Stopping components...");
+
+    // Если запись активна при выходе — останавливаем штатно (trailer в MKV)
+    if (is_recording) {
+        LOG_INFO("Stopping active recording...");
+        recorder->stop();
+        record_encoder->stop();
+        recorder->join();
+        record_encoder->join();
+        recorder.reset();
+        record_encoder.reset();
+    }
+
     capture.stop();
     encoder.stop();
     sender.stop();
