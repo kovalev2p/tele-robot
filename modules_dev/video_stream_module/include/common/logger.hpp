@@ -12,7 +12,7 @@ enum class LogLevel { ERROR, WARN, INFO, DEBUG };
 
 // Глобальный уровень логирования. Сообщения с уровнем ниже (более подробным),
 // чем указанный здесь, не выводятся.
-constexpr LogLevel LOG_LEVEL = LogLevel::DEBUG;
+constexpr LogLevel LOG_LEVEL = LogLevel::INFO;
 
 // Групповые флаги для DEBUG-логов. Работают как дополнительный фильтр поверх
 // LOG_LEVEL: даже при LOG_LEVEL == DEBUG сообщение выведется только если
@@ -34,7 +34,7 @@ constexpr bool ENABLE_DEBUG_LOG_KEYFRAME_CONGESTION = false;
 constexpr bool ENABLE_DEBUG_LOG_PERIODIC_STATS = false;
 
 // расширенная информация о записи видео в файл
-constexpr bool ENABLE_DEBUG_LOG_RECORDER = true;
+constexpr bool ENABLE_DEBUG_LOG_RECORDER = false;
 
 std::string to_timestamp_ms(std::chrono::system_clock::time_point tp);
 
