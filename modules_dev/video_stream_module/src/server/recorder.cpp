@@ -103,21 +103,37 @@ bool Recorder::start() {
     // которые нужны для корректной записи заголовка MKV.
     ret = avcodec_parameters_from_context(video_stream_->codecpar, encoder_ctx_);
     if (ret < 0) {
-        LOG_ERROR("Recorder: avcodec_parameters_from_context failed");
+        char errbuf[256];
+        av_strerror(ret, errbuf, sizeof(errbuf));
+        LOG_ERROR("Recorder: avcodec_parameters_from_context failed: " + std::string(errbuf));
         avio_closep(&fmt_ctx_->pb);
         avformat_free_context(fmt_ctx_);
         fmt_ctx_ = nullptr;
         return false;
     }
 
-    // Устанавливаем time_base потока как 1/fps для корректных временных меток
+    // Устанавливаем time_base потока из контекста энкодера
     video_stream_->time_base = encoder_ctx_->time_base;
     video_stream_->avg_frame_rate = encoder_ctx_->framerate;
+
+    if (ENABLE_DEBUG_LOG_RECORDER) {
+        // Диагностика: выводим параметры перед записью заголовка, чтобы понять,
+        // что именно не нравится muxer'у, если avformat_write_header упадёт.
+        LOG_DEBUG("Recorder: codec_id=" + std::to_string(video_stream_->codecpar->codec_id) +
+                ", width=" + std::to_string(video_stream_->codecpar->width) +
+                ", height=" + std::to_string(video_stream_->codecpar->height) +
+                ", pix_fmt=" + std::to_string(video_stream_->codecpar->format) +
+                ", extradata_size=" + std::to_string(video_stream_->codecpar->extradata_size) +
+                ", codec_tag=" + std::to_string(video_stream_->codecpar->codec_tag));
+        av_dump_format(fmt_ctx_, 0, file_path_.c_str(), 1);
+    }
 
     // Пишем заголовок
     ret = avformat_write_header(fmt_ctx_, nullptr);
     if (ret < 0) {
-        LOG_ERROR("Recorder: avformat_write_header failed");
+        char errbuf[256];
+        av_strerror(ret, errbuf, sizeof(errbuf));
+        LOG_ERROR("Recorder: avformat_write_header failed: " + std::string(errbuf));
         avio_closep(&fmt_ctx_->pb);
         avformat_free_context(fmt_ctx_);
         fmt_ctx_ = nullptr;
