@@ -3,6 +3,7 @@
 #include <atomic>
 #include <queue>
 #include <vector>
+#include <algorithm>
 #include "common/thread_safe_queue.hpp"
 #include "common/protocol.hpp"
 
@@ -43,6 +44,7 @@ constexpr int kDefaultStartPresetIndex = 1;
 class Encoder {
 public:
     Encoder(int width, int height, int bitrate_kbps, int fps, int start_preset_idx,
+            int min_preset_idx_from_config,
             ThreadSafeQueue<AVFrame*>& input_queue,
             ThreadSafeQueue<AVPacket*>& output_queue);
     ~Encoder();
@@ -57,11 +59,13 @@ public:
     int current_bitrate_kbps() const { return current_bitrate_kbps_.load(); }
     int current_preset_index() const { return current_preset_idx_.load(); }
 
-    // Минимально допустимый индекс пресета (наивысшее качество) для текущего
-    // входного разрешения. Адаптация не должна подниматься выше этого индекса
-    // (то есть на большее разрешение) — это привело бы к апскейлу.
-    // Если камера 1280x720, это будет индекс пресета 720p; если 1920x1080 — FullHD.
-    int min_preset_index() const { return min_preset_idx_for_input_; }
+    // Минимально допустимый индекс пресета (наивысшее качество). Объединяет
+    // два ограничения: камеру (защита от апскейла, min_preset_idx_for_input_)
+    // и пользовательский потолок из конфига (MIN_PRESET_INDEX).
+    // Адаптация не должна подниматься выше (то есть на меньший индекс) этого значения.
+    int min_preset_index() const {
+        return std::max(min_preset_idx_for_input_, min_preset_idx_from_config_);
+    }
 
     // Тип кодека, которым энкодер кодирует поток. Определяется при первом
     // открытии кодека (см. openCodec()) и не меняется в течение жизни объекта.
@@ -72,7 +76,8 @@ public:
     // кодек пересоздаётся с новым разрешением, следующий кадр форсируется
     // как keyframe, битрейт сбрасывается в границу нового пресета.
     // Значение idx ограничивается допустимым диапазоном (в том числе снизу —
-    // нельзя переключиться на пресет, требующий апскейла).
+    // нельзя переключиться на пресет, требующий апскейла или превышающий
+    // пользовательский потолок качества).
     void set_preset(int idx);
 
 private:
@@ -130,4 +135,9 @@ private:
     // и начальный current_preset_idx_ тоже (снизу, вместе с kDefaultStartPresetIndex).
     // Вычисляется в конструкторе.
     int min_preset_idx_for_input_ = 0;
+
+    // Пользовательский потолок качества из конфига (MIN_PRESET_INDEX).
+    // Выше этого индекса (то есть с лучшим качеством) адаптация не поднимается,
+    // даже если камера и сеть позволяют. 0 = без ограничений (FullHD).
+    int min_preset_idx_from_config_ = 0;
 };

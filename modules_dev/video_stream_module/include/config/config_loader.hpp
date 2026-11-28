@@ -5,6 +5,7 @@ struct ServerConfig {
     std::string device;
     int camera_fps;
     int start_preset_index;
+    int min_preset_index;
     std::string client_ip;
     int client_video_port;
     int server_stats_port;

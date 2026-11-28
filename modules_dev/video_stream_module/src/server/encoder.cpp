@@ -5,10 +5,12 @@
 #include <algorithm>
 
 Encoder::Encoder(int width, int height, int bitrate_kbps, int fps, int start_preset_idx,
+                 int min_preset_idx_from_config,
                  ThreadSafeQueue<AVFrame*>& input_queue,
                  ThreadSafeQueue<AVPacket*>& output_queue)
     : input_width_(width), input_height_(height),
       width_(width), height_(height), bitrate_kbps_(bitrate_kbps), fps_(fps),
+      min_preset_idx_from_config_(min_preset_idx_from_config),
       in_queue_(input_queue), out_queue_(output_queue), running_(false) 
 {
 #ifdef ENABLE_LIBX264
@@ -34,11 +36,12 @@ Encoder::Encoder(int width, int height, int bitrate_kbps, int fps, int start_pre
     }
 
     // Стартуем с переданного пресета (обычно 720p, kDefaultStartPresetIndex).
-    // Если камера ограничивает нас снизу (например, 640x480 → min_preset_idx_for_input_ = 2),
-    // старт будет с наивысшего доступного — max берёт большее из двух.
-    // При этом min_preset_index() остаётся camera-пределом: адаптация сможет
-    // потом поднять пресет вплоть до FullHD, если сеть и CPU позволят.
-    current_preset_idx_ = std::max(min_preset_idx_for_input_, start_preset_idx);
+    // Если камера или конфиг ограничивают нас снизу (например, 640x480 →
+    // min_preset_idx_for_input_ = 2, или MIN_PRESET_INDEX = 2), старт будет
+    // с наивысшего доступного — max берёт большее из двух. При этом
+    // min_preset_index() возвращает объединённое ограничение: адаптация
+    // сможет поднять пресет только до потолка, заданного конфигом и камерой.
+    current_preset_idx_ = std::max(min_preset_index(), start_preset_idx);
     target_preset_idx_ = -1;
 
     // Клампим стартовый битрейт в диапазон СТАРТОВОГО пресета (не минимального
@@ -56,6 +59,12 @@ Encoder::Encoder(int width, int height, int bitrate_kbps, int fps, int start_pre
         LOG_INFO("Camera is " + std::to_string(input_width_) + "x" +
                  std::to_string(input_height_) + ", limiting presets to index >= " +
                  std::to_string(min_preset_idx_for_input_) + " (would upscale otherwise)");
+    }
+    if (min_preset_idx_from_config_ > min_preset_idx_for_input_) {
+        LOG_INFO("Config MIN_PRESET_INDEX limits presets to index >= " +
+                 std::to_string(min_preset_idx_from_config_) + " (" +
+                 std::to_string(kPresets[min_preset_idx_from_config_].width) + "x" +
+                 std::to_string(kPresets[min_preset_idx_from_config_].height) + ")");
     }
     LOG_INFO("Encoder starting preset " + std::to_string(current_preset_idx_) +
              " (" + std::to_string(kPresets[current_preset_idx_].width) + "x" +
@@ -209,9 +218,9 @@ void Encoder::set_bitrate_kbps(int kbps) {
 }
 
 void Encoder::set_preset(int idx) {
-    // Клампим снизу минимальным индексом для текущего входного разрешения —
-    // переключение на пресет с большим разрешением привело бы к апскейлу.
-    if (idx < min_preset_idx_for_input_) idx = min_preset_idx_for_input_;
+    // Клампим снизу минимальным индексом (наивысшим качеством) — объединённое
+    // ограничение камеры (защита от апскейла) и конфига (пользовательский потолок).
+    if (idx < min_preset_index()) idx = min_preset_index();
     if (idx >= (int)kPresets.size()) idx = (int)kPresets.size() - 1;
     if (idx == current_preset_idx_.load()) return;  // нечего менять
     target_preset_idx_ = idx;

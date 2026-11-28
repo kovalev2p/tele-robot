@@ -11,6 +11,7 @@ namespace {
         out << "DEVICE /dev/video0\n";
         out << "CAMERA_FPS 30\n";
         out << "START_PRESET_INDEX 1\n";
+        out << "MIN_PRESET_INDEX 0\n";
         out << "CLIENT_IP 127.0.0.1\n";
         out << "CLIENT_VIDEO_PORT 12345\n";
         out << "SERVER_STATS_PORT 12346\n";
@@ -34,10 +35,10 @@ ServerConfig load_server_config(const std::string& path) {
     }
 
     const std::string keys[] = {
-        "DEVICE", "CAMERA_FPS", "START_PRESET_INDEX",
+        "DEVICE", "CAMERA_FPS", "START_PRESET_INDEX", "MIN_PRESET_INDEX",
         "CLIENT_IP", "CLIENT_VIDEO_PORT", "SERVER_STATS_PORT"
     };
-    Parser p = Parser::make(keys, 6, path);
+    Parser p = Parser::make(keys, 7, path);
     ServerConfig cfg;
 
     auto d = p.output(0);
@@ -52,15 +53,19 @@ ServerConfig load_server_config(const std::string& path) {
     if (sp.tipe_of_value != 1) throw std::invalid_argument("START_PRESET_INDEX must be an int");
     cfg.start_preset_index = static_cast<int>(sp.int_value);
 
-    auto ip = p.output(3);
+    auto mp = p.output(3);
+    if (mp.tipe_of_value != 1) throw std::invalid_argument("MIN_PRESET_INDEX must be an int");
+    cfg.min_preset_index = static_cast<int>(mp.int_value);
+
+    auto ip = p.output(4);
     if (ip.tipe_of_value != 0) throw std::invalid_argument("CLIENT_IP must be a string");
     cfg.client_ip = ip.string_value;
 
-    auto vp = p.output(4);
+    auto vp = p.output(5);
     if (vp.tipe_of_value != 1) throw std::invalid_argument("CLIENT_VIDEO_PORT must be an int");
     cfg.client_video_port = static_cast<int>(vp.int_value);
 
-    auto sp2 = p.output(5);
+    auto sp2 = p.output(6);
     if (sp2.tipe_of_value != 1) throw std::invalid_argument("SERVER_STATS_PORT must be an int");
     cfg.server_stats_port = static_cast<int>(sp2.int_value);
 

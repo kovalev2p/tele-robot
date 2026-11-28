@@ -45,6 +45,11 @@ int main(int argc, char** argv) {
         LOG_WARN("Invalid START_PRESET_INDEX " + std::to_string(start_preset) + ", using 1 (720p)");
         start_preset = 1;
     }
+    int min_preset = cfg.min_preset_index;
+    if (min_preset < 0 || min_preset >= (int)kPresets.size()) {
+        LOG_WARN("Invalid MIN_PRESET_INDEX " + std::to_string(min_preset) + ", using 0 (1080p)");
+        min_preset = 0;
+    }
     int start_bitrate = kPresets[start_preset].bitrate_kbps_max;
 
     // Очереди
@@ -72,7 +77,8 @@ int main(int argc, char** argv) {
                  std::to_string(actual_w) + "x" + std::to_string(actual_h));
     }
 
-    Encoder encoder(actual_w, actual_h, start_bitrate, cfg.camera_fps, start_preset, raw_queue, encoded_queue);
+    Encoder encoder(actual_w, actual_h, start_bitrate, cfg.camera_fps, start_preset,
+                    min_preset, raw_queue, encoded_queue);
     Sender sender(cfg.client_ip, cfg.client_video_port, encoded_queue);
     StatsReceiver stats_receiver(cfg.server_stats_port);
 
@@ -231,7 +237,8 @@ int main(int argc, char** argv) {
                 }
             } else if (at_ceiling_count >= thr_up) {
                 int new_idx = encoder.current_preset_index() - 1;
-                // Не поднимаемся выше min_preset_index() — иначе получим апскейл.
+                // Не поднимаемся выше min_preset_index() — иначе получим апскейл
+                // или превысим пользовательский потолок качества.
                 if (new_idx >= encoder.min_preset_index()) {
                     LOG_INFO("Preset up: " + std::to_string(encoder.current_preset_index()) +
                              " -> " + std::to_string(new_idx) +
@@ -247,7 +254,7 @@ int main(int argc, char** argv) {
                     consecutive_preset_down = 0;
                     preset_switched = true;
                 } else {
-                    at_ceiling_count = 0;  // выше некуда (апскейл не нужен)
+                    at_ceiling_count = 0;  // выше некуда (апскейл или потолок из конфига)
                 }
             }
         }
