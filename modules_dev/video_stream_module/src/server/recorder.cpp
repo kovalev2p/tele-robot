@@ -168,25 +168,11 @@ void Recorder::run() {
         // из time_base энкодера в time_base видеопотока MKV.
         // Это предотвращает эффект "ускоренного" видео при пропуске кадров или нерегулярном поступлении.
         pkt->stream_index = video_stream_->index;
-        
-        // НЕ используем pkt->pts/pkt->dts от энкодера: они приходят в микросекундах
-        // от V4L2 (time_base входного потока = 1/1000000), а time_base энкодера = 1/fps.
-        // Энкодер не рескейлит PTS, поэтому значения оказываются в неправильных единицах
-        // и MKV получает астрономические таймштампы (33333 мкс → 1111 секунд при time_base 1/30).
-        // Вместо этого используем монотонный счётчик: 300 кадров → PTS 0..299 → 10 секунд файла.
-        pkt->pts = write_frame_counter_;
-        pkt->dts = write_frame_counter_;
-        pkt->duration = 1;
-
-        // if (pkt->pts != AV_NOPTS_VALUE) {
-        //     pkt->pts = av_rescale_q(pkt->pts, encoder_ctx_->time_base, video_stream_->time_base);
-        // }
-        // if (pkt->dts != AV_NOPTS_VALUE) {
-        //     pkt->dts = av_rescale_q(pkt->dts, encoder_ctx_->time_base, video_stream_->time_base);
-        // }
-        // if (pkt->duration > 0) {
-        //     pkt->duration = av_rescale_q(pkt->duration, encoder_ctx_->time_base, video_stream_->time_base);
-        // }
+        // time_base потока мог быть изменён muxer'ом в avformat_write_header()
+        // (matroska использует 1/1000). Рескейлим счётчик кадров в актуальный time_base.
+        pkt->pts = av_rescale_q(write_frame_counter_, encoder_ctx_->time_base, video_stream_->time_base);
+        pkt->dts = pkt->pts;
+        pkt->duration = av_rescale_q(1, encoder_ctx_->time_base, video_stream_->time_base);
 
         int ret = av_interleaved_write_frame(fmt_ctx_, pkt);
         if (ret < 0) {
