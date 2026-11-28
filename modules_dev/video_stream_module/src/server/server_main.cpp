@@ -239,7 +239,8 @@ int main(int argc, char** argv) {
                 record_encoder = std::make_unique<Encoder>(
                     actual_w, actual_h, record_bitrate, cfg.camera_fps,
                     record_preset, record_preset,  // min_preset = record_preset (фиксированный)
-                    *record_raw_queue, *record_encoded_queue);
+                    *record_raw_queue, *record_encoded_queue,
+                    true); // force_global_header = true для записи в MKV
 
                 if (record_encoder->start()) {
                     recorder = std::make_unique<Recorder>(
@@ -253,13 +254,15 @@ int main(int argc, char** argv) {
                             std::to_string(kPresets[record_encoder->current_preset_index()].height) + ")" +
                             ", loss=" + std::to_string(static_cast<int>(loss_pct)) + "%");
                     } else {
-                        LOG_ERROR("Failed to start recorder");
+                        LOG_ERROR("Failed to start recorder, disabling recording");
+                        record_enabled = false;
                         record_encoder->stop();
                         record_encoder->join();
                         record_encoder.reset();
                     }
                 } else {
-                    LOG_ERROR("Failed to start record encoder");
+                    LOG_ERROR("Failed to start record encoder, disabling recording");
+                    record_enabled = false;
                     record_encoder.reset();
                 }
             }
