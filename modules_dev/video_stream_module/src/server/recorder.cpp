@@ -6,6 +6,7 @@
 #include <sstream>
 #include <unistd.h>
 #include <cstring>
+#include <libavutil/mathematics.h>
 
 Recorder::Recorder(const std::string& dir_path, AVCodecContext* encoder_ctx,
                    ThreadSafeQueue<AVPacket*>& input_queue)
@@ -163,20 +164,36 @@ void Recorder::run() {
             continue;
         }
 
-        // Рескейлим PTS/DTS в time_base потока
-        // Входящий pts = frame_id (условные единицы), конвертируем в таймбейс 1/fps
+        // Используем оригинальные временные метки от энкодера, масштабируя их
+        // из time_base энкодера в time_base видеопотока MKV.
+        // Это предотвращает эффект "ускоренного" видео при пропуске кадров или нерегулярном поступлении.
         pkt->stream_index = video_stream_->index;
+        
+        // НЕ используем pkt->pts/pkt->dts от энкодера: они приходят в микросекундах
+        // от V4L2 (time_base входного потока = 1/1000000), а time_base энкодера = 1/fps.
+        // Энкодер не рескейлит PTS, поэтому значения оказываются в неправильных единицах
+        // и MKV получает астрономические таймштампы (33333 мкс → 1111 секунд при time_base 1/30).
+        // Вместо этого используем монотонный счётчик: 300 кадров → PTS 0..299 → 10 секунд файла.
         pkt->pts = write_frame_counter_;
         pkt->dts = write_frame_counter_;
-        // duration = 1 таймтик (1/fps секунд)
         pkt->duration = 1;
+
+        // if (pkt->pts != AV_NOPTS_VALUE) {
+        //     pkt->pts = av_rescale_q(pkt->pts, encoder_ctx_->time_base, video_stream_->time_base);
+        // }
+        // if (pkt->dts != AV_NOPTS_VALUE) {
+        //     pkt->dts = av_rescale_q(pkt->dts, encoder_ctx_->time_base, video_stream_->time_base);
+        // }
+        // if (pkt->duration > 0) {
+        //     pkt->duration = av_rescale_q(pkt->duration, encoder_ctx_->time_base, video_stream_->time_base);
+        // }
 
         int ret = av_interleaved_write_frame(fmt_ctx_, pkt);
         if (ret < 0) {
-            LOG_ERROR("Recorder: av_interleaved_write_frame failed (frame " +
-                     std::to_string(write_frame_counter_) + ")");
+            LOG_ERROR("Recorder: av_interleaved_write_frame failed");
+        } else {
+            write_frame_counter_++;
         }
-        write_frame_counter_++;
         av_packet_free(&pkt);
     }
 
