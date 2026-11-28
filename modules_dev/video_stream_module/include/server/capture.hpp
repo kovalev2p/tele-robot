@@ -27,7 +27,8 @@ constexpr bool CAPTURE_DEFAULT_MJPEG = true;
 class Capture {
 public:
     Capture(const std::string& device, int width, int height, int fps,
-            ThreadSafeQueue<AVFrame*>& output_queue);
+            ThreadSafeQueue<AVFrame*>& output_queue,
+            ThreadSafeQueue<AVFrame*>* record_queue = nullptr);
     ~Capture();
 
     bool start();
@@ -54,6 +55,9 @@ private:
     std::string device_;
     int width_, height_, fps_;
     ThreadSafeQueue<AVFrame*>& out_queue_;
+    // Опциональная вторая очередь для записи (клонирование AVFrame).
+    // Если nullptr — клонирование не выполняется.
+    ThreadSafeQueue<AVFrame*>* record_queue_;
     std::atomic<bool> running_;
     std::thread thread_;
     AVFormatContext* fmt_ctx_ = nullptr;

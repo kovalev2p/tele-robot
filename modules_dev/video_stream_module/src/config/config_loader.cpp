@@ -15,6 +15,8 @@ namespace {
         out << "CLIENT_IP 127.0.0.1\n";
         out << "CLIENT_VIDEO_PORT 12345\n";
         out << "SERVER_STATS_PORT 12346\n";
+        out << "RECORD_PATH recordings\n";
+        out << "RECORD_PRESET_INDEX 1\n";
         LOG_WARN("Created default server config: " + path);
     }
 
@@ -36,9 +38,10 @@ ServerConfig load_server_config(const std::string& path) {
 
     const std::string keys[] = {
         "DEVICE", "CAMERA_FPS", "START_PRESET_INDEX", "MIN_PRESET_INDEX",
-        "CLIENT_IP", "CLIENT_VIDEO_PORT", "SERVER_STATS_PORT"
+        "CLIENT_IP", "CLIENT_VIDEO_PORT", "SERVER_STATS_PORT",
+        "RECORD_PATH", "RECORD_PRESET_INDEX"
     };
-    Parser p = Parser::make(keys, 7, path);
+    Parser p = Parser::make(keys, 9, path);
     ServerConfig cfg;
 
     auto d = p.output(0);
@@ -68,6 +71,14 @@ ServerConfig load_server_config(const std::string& path) {
     auto sp2 = p.output(6);
     if (sp2.tipe_of_value != 1) throw std::invalid_argument("SERVER_STATS_PORT must be an int");
     cfg.server_stats_port = static_cast<int>(sp2.int_value);
+
+    auto rp = p.output(7);
+    if (rp.tipe_of_value != 0) throw std::invalid_argument("RECORD_PATH must be a string");
+    cfg.record_path = rp.string_value;
+
+    auto rpi = p.output(8);
+    if (rpi.tipe_of_value != 1) throw std::invalid_argument("RECORD_PRESET_INDEX must be an int");
+    cfg.record_preset_index = static_cast<int>(rpi.int_value);
 
     return cfg;
 }
